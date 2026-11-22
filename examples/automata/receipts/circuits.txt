@@ -1,0 +1,19 @@
+sequential {"automaton": "b64std", "next": {"alone_nodes": 131, "bits": 4, "inputs": 12, "mismatches": 0, "new_nodes": 95, "own_nodes": 131, "points": 2304, "shared_with_idol_functions": 36}, "out": {"alone_nodes": 5, "bits": 1, "inputs": 4, "mismatches": 0, "new_nodes": 0, "own_nodes": 5, "points": 9, "shared_with_idol_functions": 5}, "states": 9}
+sequential {"automaton": "b64url", "next": {"alone_nodes": 139, "bits": 4, "inputs": 12, "mismatches": 0, "new_nodes": 35, "own_nodes": 139, "points": 2304, "shared_with_idol_functions": 49}, "out": {"alone_nodes": 5, "bits": 1, "inputs": 4, "mismatches": 0, "new_nodes": 0, "own_nodes": 5, "points": 9, "shared_with_idol_functions": 5}, "states": 9}
+sequential {"automaton": "lda", "next": {"alone_nodes": 304, "bits": 6, "inputs": 14, "mismatches": 0, "new_nodes": 255, "own_nodes": 304, "points": 8448, "shared_with_idol_functions": 43}, "out": {"alone_nodes": 8, "bits": 1, "inputs": 6, "mismatches": 0, "new_nodes": 2, "own_nodes": 8, "points": 33, "shared_with_idol_functions": 6}, "states": 33}
+sequential {"automaton": "lti", "next": {"alone_nodes": 114, "bits": 4, "inputs": 12, "mismatches": 0, "new_nodes": 66, "own_nodes": 114, "points": 3328, "shared_with_idol_functions": 23}, "out": {"alone_nodes": 7, "bits": 1, "inputs": 4, "mismatches": 0, "new_nodes": 2, "own_nodes": 7, "points": 13, "shared_with_idol_functions": 5}, "states": 13}
+sequential {"automaton": "run10", "next": {"alone_nodes": 28, "bits": 2, "inputs": 10, "mismatches": 0, "new_nodes": 8, "own_nodes": 28, "points": 768, "shared_with_idol_functions": 13}, "out": {"alone_nodes": 4, "bits": 1, "inputs": 2, "mismatches": 0, "new_nodes": 0, "own_nodes": 4, "points": 3, "shared_with_idol_functions": 4}, "states": 3}
+sequential {"automaton": "run16", "next": {"alone_nodes": 38, "bits": 2, "inputs": 10, "mismatches": 0, "new_nodes": 12, "own_nodes": 38, "points": 768, "shared_with_idol_functions": 22}, "out": {"alone_nodes": 4, "bits": 1, "inputs": 2, "mismatches": 0, "new_nodes": 0, "own_nodes": 4, "points": 3, "shared_with_idol_functions": 4}, "states": 3}
+sequential {"automaton": "run2", "next": {"alone_nodes": 28, "bits": 2, "inputs": 10, "mismatches": 0, "new_nodes": 5, "own_nodes": 28, "points": 768, "shared_with_idol_functions": 9}, "out": {"alone_nodes": 4, "bits": 1, "inputs": 2, "mismatches": 0, "new_nodes": 0, "own_nodes": 4, "points": 3, "shared_with_idol_functions": 4}, "states": 3}
+sequential {"automaton": "run8", "next": {"alone_nodes": 24, "bits": 2, "inputs": 10, "mismatches": 0, "new_nodes": 10, "own_nodes": 24, "points": 768, "shared_with_idol_functions": 11}, "out": {"alone_nodes": 4, "bits": 1, "inputs": 2, "mismatches": 0, "new_nodes": 0, "own_nodes": 4, "points": 3, "shared_with_idol_functions": 4}, "states": 3}
+history: nodes 726 mk 726 memo_hits 1033 cells 1906800 | scratch mk 5640 cells 10055370
+reverse: nodes 726 mk 726 memo_hits 1033 cells 1906800 | scratch mk 9031 cells 28384836
+shuffle1: nodes 726 mk 726 memo_hits 1033 cells 1906800 | scratch mk 5963 cells 13719204
+shuffle2: nodes 726 mk 726 memo_hits 1033 cells 1906800 | scratch mk 5982 cells 11858172
+shuffle3: nodes 726 mk 726 memo_hits 1033 cells 1906800 | scratch mk 5716 cells 14444160
+control {"control": "perturbed-idol-value", "expect": 1, "id": "json:hv", "mismatches": 1, "ok": true}
+control {"at": "date:weekday", "control": "mutant:swap-children", "max_mismatches": 56174, "ok": true}
+control {"at": "date:weekday", "control": "mutant:short-memo-key", "max_mismatches": 56242, "ok": true}
+control {"at": "date:weekday", "control": "mutant:key-without-var", "max_mismatches": 33938, "ok": true}
+control {"control": "no-reduce", "mismatches": 0, "nodes": 905, "ok": true, "reduced_nodes": 726}
+CIRCUITS PASS

@@ -1,0 +1,37 @@
+learned run2: {'states': 3, 'suffixes': 3, 'rounds': 2, 'tests': 646120, 'classes': 3, 'queries': 635803, 'batches': 9, 'harness_sha256': '3e79252444dabc67a4188377a6b486577d428200b260ac3ee828eed06e42e096'}
+learned run8: {'states': 3, 'suffixes': 3, 'rounds': 2, 'tests': 646438, 'classes': 3, 'queries': 636159, 'batches': 9, 'harness_sha256': '967639659b2ff6709a9ccf7c8acbe13c0633c13b84aa5423958d98157842b371'}
+learned run10: {'states': 3, 'suffixes': 3, 'rounds': 2, 'tests': 646358, 'classes': 3, 'queries': 636116, 'batches': 9, 'harness_sha256': 'f2154ecca1615031bf8a6a594459935ca06951750ff20518d5c624b7b4f7ae56'}
+learned run16: {'states': 3, 'suffixes': 3, 'rounds': 2, 'tests': 646279, 'classes': 3, 'queries': 635921, 'batches': 9, 'harness_sha256': 'd3b1990260dbe74935e7cd291290ccfb4d71606c46b1aabaac2c885d10e50d7c'}
+learned lti: {'states': 13, 'suffixes': 14, 'rounds': 3, 'tests': 2769445, 'classes': 8, 'queries': 2546634, 'batches': 29, 'harness_sha256': '4da1b0a7c9f0c4407f4f6c5b6583a2e22408888384edcb31d884cf99619b4570'}
+learned lda: {'states': 33, 'suffixes': 85, 'rounds': 14, 'tests': 16656137, 'classes': 11, 'queries': 6920853, 'batches': 90, 'harness_sha256': '355d1461170972b2c548163944734e0276d0473b375b6c253b820d3371a5bc93'}
+learned b64std: {'states': 9, 'suffixes': 13, 'rounds': 4, 'tests': 864380, 'classes': 5, 'queries': 683708, 'batches': 19, 'harness_sha256': '2e984144622e9e36c74f04442c08177ba5c317ef58ff8dde3d326fd83e0300cd'}
+learned b64url: {'states': 9, 'suffixes': 13, 'rounds': 4, 'tests': 864134, 'classes': 5, 'queries': 683580, 'batches': 19, 'harness_sha256': '4168e0133f9a43a1c487069bb37d297ed544e4a6206d91edc22d9566422e5aee'}
+listed {"assoc_same_node": true, "comm_same_node": true, "scratch_refine_steps_total": 2496, "store_nodes_before_checks": 89, "work": {"appended": 89, "cand_checks": 7086, "matched": 98, "memo_hits": 20041, "pairs_explored": 145, "refine_steps": 1992}}
+reverse {"assoc_same_node": true, "comm_same_node": true, "scratch_refine_steps_total": 4573, "store_nodes_before_checks": 89, "work": {"appended": 89, "cand_checks": 8457, "matched": 98, "memo_hits": 10105, "pairs_explored": 145, "refine_steps": 1967}}
+shuffle1 {"assoc_same_node": true, "comm_same_node": true, "scratch_refine_steps_total": 3622, "store_nodes_before_checks": 89, "work": {"appended": 89, "cand_checks": 7791, "matched": 98, "memo_hits": 20025, "pairs_explored": 145, "refine_steps": 1985}}
+shuffle2 {"assoc_same_node": true, "comm_same_node": true, "scratch_refine_steps_total": 4818, "store_nodes_before_checks": 89, "work": {"appended": 89, "cand_checks": 8899, "matched": 98, "memo_hits": 10057, "pairs_explored": 145, "refine_steps": 1678}}
+shuffle3 {"assoc_same_node": true, "comm_same_node": true, "scratch_refine_steps_total": 4285, "store_nodes_before_checks": 89, "work": {"appended": 89, "cand_checks": 7872, "matched": 98, "memo_hits": 20041, "pairs_explored": 145, "refine_steps": 1992}}
+emptiness {"and(b64std,b64url)": false, "diff(run10,run16)": true, "diff(run16,run10)": false, "diff(run2,run16)": true, "diff(run2,run8)": true, "diff(run8,run10)": true, "or(lti,lda)": false, "or(run2,run8)": false, "or(run8,run10)": false, "xor(b64std,b64url)": false}
+product {"mismatches": 0, "product": "diff(run2,run8)", "tests": 13862}
+product {"mismatches": 0, "product": "diff(run8,run10)", "tests": 13862}
+product {"mismatches": 0, "product": "diff(run10,run16)", "tests": 13862}
+product {"mismatches": 0, "product": "diff(run2,run16)", "tests": 13862}
+product {"mismatches": 0, "product": "diff(run16,run10)", "tests": 13862}
+product {"mismatches": 0, "product": "or(lti,lda)", "tests": 58830}
+product {"mismatches": 0, "product": "and(b64std,b64url)", "tests": 21648}
+product {"mismatches": 0, "product": "xor(b64std,b64url)", "tests": 21648}
+product {"mismatches": 0, "product": "or(run2,run8)", "tests": 13862}
+product {"mismatches": 0, "product": "or(run8,run10)", "tests": 13862}
+exhaustive {"accepted": 138, "family": "all words of length 0..5 over '0127 89afAFg_x'", "language": "run2", "mismatches": 0, "words": 579195}
+exhaustive {"accepted": 2340, "family": "all words of length 0..5 over '0127 89afAFg_x'", "language": "run8", "mismatches": 0, "words": 579195}
+exhaustive {"accepted": 13902, "family": "all words of length 0..5 over '0127 89afAFg_x'", "language": "run10", "mismatches": 0, "words": 579195}
+exhaustive {"accepted": 144210, "family": "all words of length 0..5 over '0127 89afAFg_x'", "language": "run16", "mismatches": 0, "words": 579195}
+exhaustive {"accepted": 172800, "family": "HH:MM:SS and HH:MM:SS.5, each field 00..99", "language": "lti", "mismatches": 0, "words": 2000000}
+exhaustive {"accepted": 3652059, "family": "YYYY-MM-DD, YYYY 0000..9999, MM 00..13, DD 00..32", "language": "lda", "mismatches": 0, "words": 4620000}
+exhaustive {"accepted": 12785, "family": "all words of length 0..4 over 'AQBgw+/-_=*' and byte 0x80, and length 8 over 'AQ=+-'", "language": "b64std", "mismatches": 0, "words": 413246}
+exhaustive {"accepted": 12785, "family": "all words of length 0..4 over 'AQBgw+/-_=*' and byte 0x80, and length 8 over 'AQ=+-'", "language": "b64url", "mismatches": 0, "words": 413246}
+control {"control": "flipped-accept-caught", "ok": true}
+control {"control": "match-by-output-only-wrong", "idol_says": 1, "ok": true, "store_says": 0, "word": "ff"}
+control {"control": "memo-key-needs-op", "diff_7_stale": 1, "ok": true, "or_7": 1}
+control {"control": "date-conformance-alone-insufficient", "family_mismatches": 2424, "first": "0004-02-30", "ok": true, "states": 31}
+AUTOMATA PASS
