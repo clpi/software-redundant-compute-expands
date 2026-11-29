@@ -1446,7 +1446,7 @@ static void ep_cong(int f, int n, int pred) {   /* f(X0..Xn-1) with Xi replaced 
 }
 static void ep_syms(int t, char *fn) { if (ISVAR(t)) return; if (T[t].n) fn[T[t].f] = 1; for (int i = 0; i < T[t].n; i++) ep_syms(ARG(t, i), fn); }
 static int ep_on(void) {
-    if (!EPM || !HAS_EQ) return 0;
+    if (!EPM || !HAS_EQ || !RES) return 0;   /* its proofs are resolution proofs */
     if (EQP < 0) {   /* a symbol named "=" kept out of the name table, so lookups still give EQ */
         if (NSY == CSY) { CSY = CSY ? CSY * 2 : 256; SY = xrealloc(SY, CSY * sizeof(sym)); }
         SY[NSY].name = strdup("="); SY[NSY].arity = 2; EQP = NSY++;
