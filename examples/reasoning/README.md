@@ -89,6 +89,20 @@ Open: Vampire solves 31 native does not (LCL condensed detachment 16, COL combin
 E is ahead on held-out equality problems, and native's largest peak memory is 158 MB against
 Vampire's 99 MB. Receipts: `reasoning/receipts-terms/v6b-soundness`.
 
+Learning across problems. Every checked proof can feed two stores built from the training half
+(`learn/build.py`, `learn/hints.py`). A lemma library (`--lem K`, file in `HYPER_LIB`) adds proved
+clauses as inputs; a proof that uses one carries the lemma's own proof, which `check_hyp.py` replays
+from the current problem's clauses, and a lemma loads only when every clause it cites is present
+unchanged and the problem unfolds the same definitions. Hints (`--hint W`, file in `HYPER_HINTS`)
+only lower the weight of clauses that match a clause from an earlier proof, so they never enter a
+proof. The settings using them were swept by cross-fitting (each training problem saw only stores
+from the other fold), then the schedules were refit (`bench/sched-eq-v5.txt`, `bench/sched-uf-v4.txt`,
+now built into the prover). On the held-out half, with stores from the whole training half: native
+191, Vampire 204, E 183 (188 before; the four gains are LCL-3 condensed detachment problems, one
+LCL-3 problem was lost), every proof checked. Learning has not yet helped any equality problem. On
+the 172 held-out problems all three solve: median 13.1 ms, 136.4 ms, 31.8 ms; median peak memory
+3.1 MB, 9.9 MB, 6.3 MB. Receipts: `reasoning/receipts-terms/v7-learning`.
+
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
 
 254 TPTP v9.0.0 problems of class CNF_UNS_EPR_NEQ_HRN, 30 s wall limit, three runs in parallel

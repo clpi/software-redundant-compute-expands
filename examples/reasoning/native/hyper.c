@@ -1270,20 +1270,26 @@ static int attempt(double limit, int ratio, const char *base, const char *pj, in
    proof that uses one carries the lemma's own proof, which the checker replays from this problem's
    clauses. Nothing is trusted: a reused lemma is checked like any other step. */
 typedef struct jv { char t; char *s; int n; struct jv **a; char **k; const char *b, *e; } jv;
-static const char *JP;
+static const char *JP; static void jfree(struct jv *v);
 static void jws(void) { while (*JP == ' ' || *JP == '\t' || *JP == '\n' || *JP == '\r') JP++; }
 static jv *jparse(void) {
     jws(); jv *v = xmalloc(sizeof(jv)); memset(v, 0, sizeof(jv)); v->b = JP;
-    if (*JP == '"') { JP++; char *buf = xmalloc(strlen(JP) + 1); int n = 0;
+    if (*JP == '"') { JP++; size_t len = 0; for (const char *q = JP; *q && *q != '"'; q++) { if (*q == '\\' && q[1]) q++; len++; }
+        char *buf = xmalloc(len + 1); int n = 0;
         while (*JP && *JP != '"') { if (*JP == '\\' && JP[1]) JP++; buf[n++] = *JP++; } buf[n] = 0; if (*JP == '"') JP++; v->t = 's'; v->s = buf; }
     else if (*JP == '[' || *JP == '{') { char close = *JP == '[' ? ']' : '}'; v->t = *JP == '[' ? 'a' : 'o'; JP++; int cap = 4; v->a = xmalloc(cap * sizeof(jv *)); if (v->t == 'o') v->k = xmalloc(cap * sizeof(char *));
         jws(); while (*JP && *JP != close) {
             if (v->n == cap) { cap *= 2; v->a = xrealloc(v->a, cap * sizeof(jv *)); if (v->t == 'o') v->k = xrealloc(v->k, cap * sizeof(char *)); }
-            if (v->t == 'o') { jv *key = jparse(); v->k[v->n] = key ? key->s : NULL; jws(); if (*JP == ':') JP++; }
+            if (v->t == 'o') { jv *key = jparse(); v->k[v->n] = key ? key->s : NULL; if (key) { key->s = NULL; jfree(key); } jws(); if (*JP == ':') JP++; }
             v->a[v->n++] = jparse(); jws(); if (*JP == ',') { JP++; jws(); } }
         if (*JP == close) JP++; }
     else { while (*JP && *JP != ',' && *JP != ']' && *JP != '}') JP++; v->t = 'l'; }
     v->e = JP; return v;
+}
+static void jfree(jv *v) {   /* object keys are the key nodes' strings, freed with them below */
+    if (!v) return; free(v->s);
+    for (int i = 0; i < v->n; i++) { jfree(v->a[i]); if (v->k) free(v->k[i]); }
+    free(v->a); free(v->k); free(v);
 }
 static jv *jget(jv *o, const char *k) { if (!o || o->t != 'o') return NULL; for (int i = 0; i < o->n; i++) if (o->k[i] && !strcmp(o->k[i], k)) return o->a[i]; return NULL; }
 static int JVN; static char *JVS[MAXV];
@@ -1318,8 +1324,9 @@ static int lem_cmp(const void *a, const void *b) { const lemma *x = &LIB[*(const
 static void lib_load(const char *path) {
     FILE *f = fopen(path, "r"); if (!f) return;
     static char *line; static size_t cap; ssize_t n; static char c1[1 << 16], c2[1 << 16];
+    jv *o = NULL;
     while ((n = getline(&line, &cap, f)) > 0) {
-        JP = line; jv *o = jparse(); jv *lm = jget(o, "lemma"), *ins = jget(o, "inputs"), *pf = jget(o, "proof"), *u = jget(o, "uses");
+        JP = line; jfree(o); o = jparse(); jv *lm = jget(o, "lemma"), *ins = jget(o, "inputs"), *pf = jget(o, "proof"), *u = jget(o, "uses");
         if (!lm || !ins || ins->t != 'a' || !pf || pf->t != 'a') continue;
         /* the proof's input steps were unfolded with its problem's definitions: they must be ours too */
         jv *uf = jget(o, "unfold"); int ok = (uf && uf->t == 'a' ? uf->n : 0) == NDEF;
@@ -1336,6 +1343,7 @@ static void lib_load(const char *path) {
         L->nv = JVN; L->uses = u && u->t == 'l' ? atoi(u->b) : 1; L->size = (L->head >= 0 ? T[L->head].w : 0); for (int i = 0; i < L->nb; i++) L->size += T[L->body[i]].w;
         L->proof = strndup(pf->b, pf->e - pf->b); NLIB++;
     }
+    jfree(o);
     fclose(f);
     LIBOK = xmalloc((NLIB + 1) * sizeof(int)); NLIBOK = NLIB; for (int i = 0; i < NLIB; i++) LIBOK[i] = i; qsort(LIBOK, NLIBOK, sizeof(int), lem_cmp);
 }
@@ -1355,15 +1363,16 @@ static void put_lemma_proof(FILE *f, int src) { const char *nm = SY[R[src].name]
 typedef struct { int head, nb, body[MAXB]; } hintc;
 static hintc *HNT; static int NHNT, CHNT, *HCL, NHCL; static dtree HINTD;
 static void hints_load(const char *path) {
-    FILE *f = fopen(path, "r"); if (!f) return; static char *line; static size_t cap;
+    FILE *f = fopen(path, "r"); if (!f) return; static char *line; static size_t cap; jv *o = NULL;
     while (getline(&line, &cap, f) > 0) {
-        JP = line; jv *o = jparse(); jv *cl = jget(o, "clause"), *inc = jget(o, "inc"); if (!cl || !inc || inc->t != 'a' || !inc->n) continue;
+        JP = line; jfree(o); o = jparse(); jv *cl = jget(o, "clause"), *inc = jget(o, "inc"); if (!cl || !inc || inc->t != 'a' || !inc->n) continue;
         int ok = 1; for (int i = 0; i < inc->n && ok; i++) { int f2 = 0; for (int j = 0; j < NINC; j++) if (inc->a[i]->t == 's' && !strcmp(inc->a[i]->s, INC[j])) f2 = 1; ok = f2; }
         if (!ok) continue;
         int nsy = NSY; if (NHNT == CHNT) { CHNT = CHNT ? 2 * CHNT : 1024; HNT = xrealloc(HNT, CHNT * sizeof(hintc)); }
         hintc *h = &HNT[NHNT]; if (!jclause(cl, &h->head, h->body, &h->nb) || NSY != nsy) continue;   /* a symbol this problem lacks: no use */
         NHNT++;
     }
+    jfree(o);
     fclose(f);
 }
 static void hints_on(void) {   /* per attempt: hint clauses, never active, indexed by each literal */
@@ -1479,36 +1488,37 @@ static const config SCHED[] = {   /* Horn without equality; fitted on the traini
     { "--single", 5.0 },
     { "--res --wt 2,1,1,3 --sel 4 --cycle gwwa", 5.0 },
 };
-static const config SCHED_EQ[] = {   /* Horn with equality after unfolding; fitted on the training half of the 288 (bench/sched-eq-v4) */
+static const config SCHED_EQ[] = {   /* Horn with equality after unfolding; fitted on the training half of the 288 (bench/sched-eq-v5) */
     { "--res --sel 8 --kw 1 --prec 1 --tgt 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r1,1,2,1.5,2", 0.05 },
-    { "--res --sel 7 --kw 1 --prec 1 --sim 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r3,2,2,1.5,2", 0.05 },
-    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sim 1", 0.05 },
-    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sim 1 --tgt 1", 0.1 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --prec 1 --kw 1", 0.05 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 8", 0.1 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 8 --tgt 1", 0.05 },
+    { "--res --sel 8 --kw 1 --prec 1 --tgt 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r1,1,2,1.5,2 --hint 4", 0.1 },
     { "--res --wt 1,1,1,0 --cycle ga --sel 5", 0.1 },
-    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 9", 0.5 },
-    { "--res --sel 7 --kw 1 --prec 1 --sim 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r3,2,2,1.5,2", 0.1 },
-    { "--res --sel 6 --kw 1 --prec 1 --tgt 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r1,1,2,1.5,2", 0.1 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 9", 0.2 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sel 8", 0.2 },
     { "--res --wt 1,3,1,0 --cycle gw --sel 5", 0.2 },
-    { "--res --sel 6 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r1,1,2,1.5,2", 0.2 },
-    { "--res --sel 7 --kw 1 --prec 1 --sim 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r3,2,2,1.5,2", 0.5 },
-    { "--res --wt 1,1,1,0 --cycle ga --sel 8", 0.5 },
-    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1", 1.0 },
+    { "--res --sel 8 --kw 1 --prec 1 --tgt 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r1,1,2,1.5,2", 0.5 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 8 --tgt 1", 1.0 },
+    { "--single", 0.5 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 8", 2.0 },
 };
-static const config SCHED_UF[] = {   /* Horn whose equality unfolding removed; fitted on the training half of those (bench/sched-uf-v3) */
+static const config SCHED_UF[] = {   /* Horn whose equality unfolding removed; fitted on the training half of those (bench/sched-uf-v4) */
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwaaa --tgt 1", 0.05 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa", 0.05 },
     { "--res --wt 3,2,1,0 --gw 1 --cycle gwa --sos 1", 0.1 },
     { "--res --wt 2,2,1,0 --gw 1 --wt2 10,10,1 --cycle gvvvvavvvvw --sos 1 --sel 7 --prec 1 --kw 1", 0.05 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1", 0.05 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwaaa --tgt 1", 0.5 },
-    { "--res --sos 1 --wt 2,1,1,0 --gw 1 --ew2 3,2,2,1.5,2,1 --cycle gwavvvv", 0.5 },
-    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1", 0.5 },
-    { "--res --sel 7 --sos 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r3,2,2,1.5,2", 5.0 },
-    { "--res --wt 1,1,1,0 --cycle ga --sos 1", 2.0 },
-    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1", 2.0 },
-    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1", 5.0 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1 --hint 4", 1.0 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1 --hint 4", 2.0 },
+    { "--res --sos 1 --wt 2,1,1,0 --gw 1 --ew2 3,2,2,1.5,2,1 --cycle gwavvvv", 1.0 },
+    { "--res --sel 7 --sos 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r3,2,2,1.5,2", 1.0 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1 --hint 4 --lem 100", 1.0 },
+    { "--res --sel 7 --sos 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r3,2,2,1.5,2", 2.0 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --tgt 1 --hint 4", 5.0 },
+    { "--res --wt 2,2,1,0 --gw 1 --wt2 10,10,1 --cycle gvvvvavvvvw --sos 1 --sel 7 --prec 1 --kw 1", 5.0 },
+    { "--res --wt 2,1,1,0 --gw 1 --cycle gwaaa --tgt 1 --hint 4", 5.0 },
 };
 static const config *SCH = SCHED; static int NSCH = sizeof SCHED / sizeof SCHED[0];
 static void apply_args(const char *a) {   /* a setting is a string of the command-line options */
