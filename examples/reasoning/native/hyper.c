@@ -312,7 +312,7 @@ static int magic_of(int a) { int n = T[a].n; int args[64]; for (int i = 0; i < n
 static int is_magic(int a) { return !strncmp(SY[T[a].f].name, "$m_", 3); }
 static void add_rule(int head, int nb, const int *body, int nv, int name, int orig, int guard) {
     if (NR == CR) { CR = CR ? CR * 2 : 256; R = xrealloc(R, CR * sizeof(rule)); }
-    rule *r = &R[NR++]; r->head = head; r->nb = nb; r->body = xmalloc((nb + 1) * sizeof(int)); memcpy(r->body, body, nb * sizeof(int));
+    rule *r = &R[NR++]; r->head = head; r->nb = nb; r->body = xmalloc((nb + 1) * sizeof(int)); if (nb) memcpy(r->body, body, nb * sizeof(int));
     r->nv = nv; r->name = name; r->orig = orig; r->guard = guard; r->conj = 0;
 }
 static void magic_transform(void) {
@@ -779,21 +779,30 @@ static void add_positions(int c, int slot) { add_positions_to(&RSUB, c, slot); }
    the rewritten subterm in the new clause is replaced by the instance v of the other side too, which
    is sound under the same equation instance. The checker redoes it (step field "sim"). */
 static int SIMM = 0;
-static int rall(int t, int u, int v, int d) {
-    if (t == u) return v; if (ISVAR(t) || T[t].n == 0 || d > 500) return t;
-    int a[64], ch = 0; for (int i = 0; i < T[t].n; i++) { a[i] = rall(ARG(t, i), u, v, d + 1); ch |= a[i] != ARG(t, i); }
+static int rall(int t, int u, int v) {
+    if (t == u) return v; if (ISVAR(t) || T[t].n == 0) return t;
+    int a[64], ch = 0; for (int i = 0; i < T[t].n; i++) { a[i] = rall(ARG(t, i), u, v); ch |= a[i] != ARG(t, i); }
     return ch ? mk(T[t].f, T[t].n, a) : t;
 }
-static int sim_rewrite(int c, int sub, int rhs) {   /* sub in bank 2, rhs in bank 1, under the unifier; -1 if c became a tautology (removed) */
-    int u = inst_rec(sub, 2), v = inst_rec(rhs, 1); if (u == v) return 0;
-    clause *x = &C[c]; int h = x->head, ch = 0;
-    if (h >= 0) { int h2 = rall(h, u, v, 0); ch |= h2 != h; h = h2; }
+static int sim_rewrite(int c, int ic, int fc, int slot, const int *path, int len, int dir) {   /* -1 if c became a tautology or too long (removed) */
+    /* only literals from the target clause are rewritten: the equation's own conditions stay as they are,
+       since rewriting them by the equation they guard would be unsound */
+    int u = inst_rec(sub_at(lit_of(ic, slot), path, len), 2), v = inst_rec(ARG(C[fc].head, 1 - dir), 1); if (u == v) return 0;
+    REP_T = ARG(C[fc].head, 1 - dir); REP_B = 1; REP_PATH = path; REP_LEN = len;
+    int h = -1, ch = 0;
+    if (C[ic].head >= 0) { int h0 = slot < 0 ? inst_replace(C[ic].head, 2, path, len) : inst_rec(C[ic].head, 2); h = rall(h0, u, v); ch |= h != h0; }
     int b[64], nb = 0;
-    for (int i = 0; i < x->nb; i++) { int a = rall(CB[x->b0 + i], u, v, 0); ch |= a != CB[x->b0 + i]; int dup = 0; for (int j = 0; j < nb; j++) if (b[j] == a) dup = 1; if (!dup) b[nb++] = a; }
+    for (int i = 0; i < C[ic].nb; i++) { int a0 = i == slot ? inst_replace(LIT(ic, i), 2, path, len) : inst_rec(LIT(ic, i), 2), a = rall(a0, u, v); ch |= a != a0;
+        int dup = 0; for (int j = 0; j < nb; j++) if (b[j] == a) dup = 1; if (!dup) { if (nb == 62) return -1; b[nb++] = a; } }
+    for (int i = 0; i < C[fc].nb; i++) { int a = inst_rec(LIT(fc, i), 1); int dup = 0; for (int j = 0; j < nb; j++) if (b[j] == a) dup = 1; if (!dup) { if (nb == 62) return -1; b[nb++] = a; } }
+    REP_I = -3;
     if (!ch) return 0;
+    clause *x = &C[c];
     int taut = h >= 0 && T[h].f == EQ && ARG(h, 0) == ARG(h, 1); for (int i = 0; i < nb; i++) if (b[i] == h) taut = 1;
     if (taut) { if (c == NC - 1) { NCB = x->b0; NC--; } return -1; }
-    x->head = h; memcpy(CB + x->b0, b, nb * sizeof(int)); if (c == NC - 1) NCB = x->b0 + nb; x->nb = nb; x->sim = 1; set_w(c);
+    if (c != NC - 1) return 0;   /* only the newest clause can be rewritten in place */
+    if (NCB - x->nb + nb > CCB) { while (NCB - x->nb + nb > CCB) CCB *= 2; CB = xrealloc(CB, CCB * sizeof(int)); }
+    x->head = h; memcpy(CB + x->b0, b, nb * sizeof(int)); NCB = x->b0 + nb; x->nb = nb; x->sim = 1; set_w(c);
     return 0;
 }
 static long NSUPC, NRESC, NEQRC;
@@ -807,7 +816,7 @@ static void superpose(int fc, int dir, int rec) {   /* fc in bank 1, the target 
     int c = new_clause(C[ic].head, 2, lits, banks, n, fc, ic, slot, -1);
     REP_I = -3;
     if (c < 0) return;
-    if (SIMM && sim_rewrite(c, sub_at(lit_of(ic, slot), path, len), ARG(C[fc].head, 1 - dir)) < 0) return;
+    if (SIMM && sim_rewrite(c, ic, fc, slot, path, len, dir) < 0) return;
     C[c].kind = 1; C[c].dir = dir; C[c].pp0 = savepath(path, len); C[c].plen = len;
     finish(c);
 }
@@ -1249,8 +1258,8 @@ static void put_unfold(FILE *f) {
 }
 static void tgt_on(void); static void tgt_off(void); static void lem_on(void); static void lem_off(void);
 static int attempt(double limit, int ratio, const char *base, const char *pj, int loud) {
-    lem_on(); tgt_on(); int st = attempt_inner(limit, ratio, base, pj, loud); tgt_off(); lem_off();
-    if (st < 0 && HAS_EQ) { if (loud) printf("%% SZS status GaveUp for %s\n%% reason saturated without a refutation, which proves nothing with equality\n", base); return 0; }
+    lem_on(); tgt_on(); int st = attempt_inner(limit, ratio, base, pj, loud); int eq = HAS_EQ; tgt_off(); lem_off();
+    if (st < 0 && eq) { if (loud) printf("%% SZS status GaveUp for %s\n%% reason saturated without a refutation, which proves nothing with equality\n", base); return 0; }
     return st;
 }
 /* ---------------- a lemma library learned from earlier proofs (--lib FILE, --lem K).
@@ -1383,7 +1392,8 @@ static int tg_name(int t) {   /* t ground compound: its name after naming its su
     for (int i = 0; i < NTG; i++) if (TGS[i] == t) return TGC[i];
     int n = T[t].n, a[64]; for (int i = 0; i < n; i++) { int x = ARG(t, i); a[i] = T[x].n ? tg_name(x) : x; if (a[i] < 0) return -1; }
     if (NTG == 256) return -1;
-    char nm[32]; snprintf(nm, sizeof nm, "$tgtc%d", NTG); int c = mk(sym_of(nm, 0), 0, NULL);
+    char nm[32]; snprintf(nm, sizeof nm, "$tgtc%d", NTG); int nsy = NSY, f = sym_of(nm, 0); if (NSY == nsy) return -1;   /* the problem already has this name: not fresh, so no naming */
+    int c = mk(f, 0, NULL);
     int e2[2] = { mk(T[t].f, n, a), c }; if (EQ < 0) EQ = sym_of("=", 2);
     snprintf(nm, sizeof nm, "$tgt_%d", NTG);
     TGS[NTG] = t; TGC[NTG] = c; TGH[NTG] = mk(EQ, 2, e2); TGN[NTG] = sym_of(nm, -1); NTG++;

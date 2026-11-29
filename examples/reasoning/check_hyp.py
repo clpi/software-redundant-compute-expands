@@ -374,7 +374,7 @@ def check_steps(cls, steps, tgt, depth=0):
     have = {}
     for n, st in enumerate(steps):
         cl = (from_json(st["head"]) if st["head"] is not None else None, [from_json(a) for a in st["body"]])
-        if "input" in st and st["input"].startswith("$lem_"):
+        if "input" in st and st["input"].startswith("$lem_") and st["input"] not in cls:
             # a lemma reused from an earlier problem: its own proof, from this problem's clauses, is
             # carried in the step and replayed here; the lemma must be a variant of its last clause
             sub = st.get("lemma_proof")
@@ -389,7 +389,7 @@ def check_steps(cls, steps, tgt, depth=0):
             lcl = (from_json(lc["head"]) if lc["head"] is not None else None, [from_json(x) for x in lc["body"]])
             if not clause_variant(cl, lcl):
                 return f"REJECTED: step {n}: the lemma is not what its proof proves", have
-        elif "input" in st and st["input"].startswith("$tgt_"):
+        elif "input" in st and st["input"].startswith("$tgt_") and st["input"] not in cls:
             # goal naming: the K-th definition of the fresh constant $tgtcK by a ground term over
             # problem symbols and earlier names (acyclic, so a conservative extension)
             why = tgt_def(cls, st["input"], cl, tgt)
@@ -433,7 +433,8 @@ def check_steps(cls, steps, tgt, depth=0):
             head = subst(newlit, s) if slot == -1 else (subst(rename(hi, "i"), s) if hi is not None else None)
             body = [subst(newlit if q == slot else rename(a, "i"), s) for q, a in enumerate(bi)] + [subst(rename(a, "f"), s) for a in bf]
             if st.get("sim"):
-                # simultaneous superposition: every other occurrence of the rewritten instance goes too
+                # simultaneous superposition: every other occurrence of the rewritten instance in the
+                # target clause goes too; the equation's own conditions stay as they are
                 u, v = subst(rename(sub, "i"), s), subst(rename(rhs, "f"), s)
 
                 def rall(t):
@@ -443,7 +444,7 @@ def check_steps(cls, steps, tgt, depth=0):
                         return t
                     return t[:1] + tuple(rall(a) for a in t[1:])
                 head = rall(head) if head is not None else None
-                body = [rall(a) for a in body]
+                body = [rall(a) for a in body[:len(bi)]] + body[len(bi):]
             if not clause_variant(cl, (head, body)):
                 return f"REJECTED: step {n}: not a variant of the superposition", have
         elif st.get("rule") == "eqres":
