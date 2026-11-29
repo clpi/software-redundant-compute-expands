@@ -6,3 +6,5 @@ python3 -W error replay.py
 python3 -W error stairs_replay.py
 python3 -W error crc/replay.py
 python3 -W error crc/compare.py
+python3 -W error cover_replay.py
+python3 -W error symbolic_bytecode.py
