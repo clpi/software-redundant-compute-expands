@@ -103,6 +103,17 @@ LCL-3 problem was lost), every proof checked. Learning has not yet helped any eq
 the 172 held-out problems all three solve: median 13.1 ms, 136.4 ms, 31.8 ms; median peak memory
 3.1 MB, 9.9 MB, 6.3 MB. Receipts: `reasoning/receipts-terms/v7-learning`.
 
+Equality as an ordinary predicate (`--ep N`), after Vampire's equality proxy, which its proof of
+COL002-3 used. Equations become atoms of a second symbol that prints as `=` and has no equality
+reasoning attached; the attempt adds reflexivity, symmetry and transitivity, plus congruence for each
+function symbol (N >= 2) and each predicate (N >= 3), as input clauses `$ep_K`, and runs plain
+resolution. Each such clause is valid with equality, and `check_hyp.py` accepts one only in one of
+those shapes (`tests/ep_axioms.py`). Without the congruences the search is incomplete, so a saturated
+search proves nothing. COL002-3 went from a timeout to 0.02 s. With the equality schedule refit on
+the training half including these settings (`bench/sched-eq-v6.txt`), the held-out half is native
+193, Vampire 204, E 183 (both gains, ANA003-1 and COL002-3, were problems only Vampire solved; none
+lost), every proof checked. Receipts: `reasoning/receipts-terms/v8-ep`.
+
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
 
 254 TPTP v9.0.0 problems of class CNF_UNS_EPR_NEQ_HRN, 30 s wall limit, three runs in parallel
