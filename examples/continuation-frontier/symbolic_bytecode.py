@@ -35,6 +35,30 @@ class Aff:
         return Aff(self.a-q.a, self.b-q.b)
 
 
+@dataclass(frozen=True)
+class LessThanZero:
+    difference: Aff
+
+
+@dataclass(frozen=True)
+class Pair:
+    status: Aff
+    payload: Aff
+
+
+def branch(c, value):
+    if isinstance(value, Aff):
+        return split(c, value, False)
+    if isinstance(value, LessThanZero):
+        return split(c, value.difference, True)
+    raise ValueError('unsupported branch operand')
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
 def split(c, a, strict):
     """Return false and true partitions for a(k)<0, or a(k)!=0."""
     parts = ([], [])
@@ -95,7 +119,7 @@ def resolve(fn):
             if not isinstance(x,Aff) or not isinstance(y,Aff): raise ValueError('wrong arithmetic operand')
             if o == 'COMPARE_OP':
                 if v not in ('<','>'): raise ValueError('bad comparison')
-                stack.append(('<',x.minus(y) if v=='<' else y.minus(x)))
+                stack.append(LessThanZero(x.minus(y) if v=='<' else y.minus(x)))
             elif i.argrepr == '+':
                 stack.append(Aff(x.a+y.a,x.b+y.b))
             elif i.argrepr == '*' and not (x.a and y.a):
@@ -106,7 +130,7 @@ def resolve(fn):
                 raise ValueError('unsupported arithmetic')
         elif o in branches:
             x = stack.pop()
-            for truth, cs in enumerate(split(c,x if isinstance(x,Aff) else x[1],not isinstance(x,Aff))):
+            for truth, cs in enumerate(branch(c,x)):
                 target = v if truth == int(o=='POP_JUMP_IF_TRUE') else succ
                 if target not in insns: raise ValueError('missing branch target')
                 todo.extend((d,target,tuple(stack),trace,count) for d in cs)
@@ -114,16 +138,18 @@ def resolve(fn):
         elif o == 'BUILD_TUPLE':
             if v!=2: raise ValueError('unsupported tuple')
             y,x=stack.pop(),stack.pop()
-            stack.append((x,y))
+            if not isinstance(x,Aff) or not isinstance(y,Aff):
+                raise ValueError('noninteger pair component')
+            stack.append(Pair(x,y))
         else:
             if o=='RETURN_CONST':
-                if type(v) is not tuple: raise ValueError('nonpair return constant')
-                out = tuple(map(integer,v))
+                if type(v) is not tuple or len(v)!=2: raise ValueError('nonpair return constant')
+                out = Pair(*map(integer,v))
             else:
                 out = stack.pop()
-            if stack or type(out) is not tuple or len(out)!=2 or out[0] not in (Aff(0,0),Aff(0,1)) or not isinstance(out[1],Aff):
+            if stack or not isinstance(out,Pair) or out.status not in (Aff(0,0),Aff(0,1)) or not isinstance(out.payload,Aff):
                 raise ValueError('bad observable')
-            leaves.append((c,out[0].b,out[1],trace,count))
+            leaves.append((c,out.status.b,out.payload,trace,count))
             continue
         if succ not in insns: raise ValueError('missing fallthrough')
         todo.append((c,succ,tuple(stack),trace,count))
@@ -146,7 +172,7 @@ def compare(a,b):
                 k=q.point()
                 if s==t and f.at(k)==g.at(k):
                     k+=-1 if q.hi==k else 1
-                assert s!=t or f.at(k)!=g.at(k)
+                require(s!=t or f.at(k)!=g.at(k),'counterexample failed replay')
                 mismatches.append((q,2*k+q.parity))
             else:
                 credits.append(tuple(y-x for x,y in zip(u,v)))
@@ -159,30 +185,39 @@ def main():
     fs=(old,replacement,omitted_refusal)
     def digest(fn):
         return hashlib.sha256(marshal.dumps(fn.__code__.replace(co_filename="bytecode_cut.py"))).hexdigest()
-    assert tuple(map(digest,fs)) == (
+    require(tuple(map(digest,fs)) == (
         '633f41b85371ec701e537b902f5b66dfa6c027b613ef36a2e4e521a01ee02cb4',
         '06deac68e4b41d278a5c204314e4464ffd831bb8215eb84ce8feb521b11d79b1',
         'd77210745a0471b54fcabb1da9ada5f348272051bb6c1c67bd15e3d14658f5c6',
-    )
+    ), 'compiled artifact identity mismatch')
     cuts=list(map(resolve,fs))
     def nonlinear(x):
         return (0,x*x)
     try:
         resolve(nonlinear)
     except ValueError as why:
-        assert str(why)=='unsupported arithmetic'
+        require(str(why)=='unsupported arithmetic','wrong refusal for nonlinear term')
     else:
         raise AssertionError('nonlinear term was not refused')
+    def pair_at_branch(x):
+        if (x,0): return (1,0)
+        return (0,0)
+    try:
+        resolve(pair_at_branch)
+    except ValueError as why:
+        require(str(why)=='unsupported branch operand','wrong refusal for pair branch')
+    else:
+        raise ValueError('unsupported pair branch was accepted')
     def wrong_parity_result(x):
         if x<0: return (1,0)
         if x>255: return (1,0)
         return (0,x*3)
     change, counter, _ = compare(cuts[0],resolve(wrong_parity_result))
-    assert change is None and [(c.parity,x) for c,x in counter]==[(1,1)]
+    require(change is None and [(c.parity,x) for c,x in counter]==[(1,1)],'wrong-parity control')
     credit,no,pairs=compare(cuts[0],cuts[1])
     removed,broken,bpairs=compare(cuts[0],cuts[2])
-    assert (credit,no,pairs)==((0,0,1),[],6)
-    assert removed is None and bpairs==6 and [x for _,x in broken]==[257,256]
+    require((credit,no,pairs)==((0,0,1),[],6),'unexpected exact credit')
+    require(removed is None and bpairs==6 and [x for _,x in broken]==[257,256],'missing-refusal control')
     for parity in (0,1):
         for a in range(-9,10):
             for b in range(-11,12):
@@ -190,18 +225,22 @@ def main():
                     out=split(Cell(parity,-9,9),Aff(a,b),strict)
                     for k in range(-9,10):
                         hit=[j for j,part in enumerate(out) for c in part if c.lo<=k<=c.hi]
-                        assert hit==[int(a*k+b<0 if strict else a*k+b!=0)]
+                        require(hit==[int(a*k+b<0 if strict else a*k+b!=0)],'incorrect guard split')
     g=random.Random(742038)
     domain=sorted(set(range(-256,512))|{x for k in range(1,513) for x in (
         (1<<k)+g.randrange(0,257),-((1<<k)+g.randrange(0,257)))})
+    completed = 0
     for fn,cut in zip(fs,cuts):
         for x in domain:
             k,r=divmod(x,2)
             [(c,s,f,t,_)]=[q for q in cut if q[0].parity==r and
                            (q[0].lo is None or q[0].lo<=k) and (q[0].hi is None or k<=q[0].hi)]
-            assert observed(fn,x)==((s,f.at(k)),t[1:]), (fn.__name__,x) # monitor omits initial RESUME
+            # The monitor omits initial RESUME; count only completed matches.
+            require(observed(fn,x)==((s,f.at(k)),t[1:]),f'VM mismatch: {fn.__name__}, {x}')
+            completed += 1
+    require(completed==len(domain)*len(fs),'incomplete VM replay')
     print(sys.version.split()[0], 'cells',list(map(len,cuts)), 'credit',credit,
-          'unrepairable witnesses',sorted(x for _,x in broken), 'VM trace/return checks',len(domain)*len(fs))
+          'unrepairable witnesses',sorted(x for _,x in broken), 'VM trace/return checks',completed)
     for fn, cut in zip(fs,cuts):
         print(fn.__name__,digest(fn),
               sorted((c.parity,str(c.lo),str(c.hi),s,(f.a,f.b),n) for c,s,f,_,n in cut))

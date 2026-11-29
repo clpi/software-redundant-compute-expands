@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-export PYTHONDONTWRITEBYTECODE=1
-python3 -W error replay.py
-python3 -W error stairs_replay.py
-python3 -W error crc/replay.py
-python3 -W error crc/compare.py
-python3 -W error cover_replay.py
-python3 -W error symbolic_bytecode.py
+python3 -E -B -W error replay.py
+python3 -E -B -W error stairs_replay.py
+python3 -E -B -W error crc/replay.py
+python3 -E -B -W error crc/compare.py
+python3 -E -B -W error cover_replay.py
+python3 -E -B -W error symbolic_bytecode.py
+python3 -E -B -O -W error symbolic_replay_controls.py

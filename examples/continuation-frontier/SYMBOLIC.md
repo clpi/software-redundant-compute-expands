@@ -41,3 +41,18 @@ Run on CPython 3.12.14: `python3 -W error symbolic_bytecode.py`. The executable
 checks the exact compiled objects used by COVER, normalizing only filename in
 the local marshal identities. Results and six-region partitions are retained
 in SYMBOLIC-RUN.txt.
+
+## Replay hardening
+
+Comparison predicates, integer stack values and return pairs are distinct
+types. At this scope a branch may consume only an integer or a comparison;
+it explicitly refuses a pair. It does not interpret a pair’s second element
+as a truth value. Compile-and-run controls cover the refusal.
+
+Artifact identities, partition controls and observed execution matches use
+explicit checks, not Python assertions. The replay count advances only after
+an exact match. The example gate ignores environment-supplied optimization
+with `-E`, disables cache writes with `-B`, and runs a separate optimized
+control with `-O` to check that wrong identities and VM observations still
+fail. Replaying directly with inherited `PYTHONOPTIMIZE=1` gives the same
+5,331 observations and exact credit, not a second independent sample.
