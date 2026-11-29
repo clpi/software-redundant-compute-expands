@@ -10,3 +10,4 @@ python3 -E -B -W error symbolic_bytecode.py
 python3 -E -B -O -W error symbolic_replay_controls.py
 python3 -E -B -O -W error budget_replay.py
 python3 -E -B -O -W error correlated_replay.py
+python3 -E -B -O -W error prefix_replay.py
