@@ -68,12 +68,40 @@ Every native proof checks. Native solves 3 that neither baseline solves. On the 
 solve, median wall is 18.6 ms native, 21.3 ms Vampire, 12.9 ms E, and median peak memory 2.1 MB,
 9.2 MB, 5.7 MB. Open: E solves 20 problems native does not, mostly condensed-detachment logic
 calculi (LCL), and is faster by median. The equality class
-(450 problems, CNF_UNS_RFO_SEQ_HRN) is still behind: native 340, Vampire 415, E 372 (held-out half:
-167, 204, 183), every native proof checked, up from 270 after definition unfolding, unit
-simplification, ordered rewriting, equality subsumption and refitted schedules
-(`bench/sched-eq-v3.txt`, and `bench/sched-uf-v2.txt` for the 162 problems unfolding leaves
-without equality, where native solves 117 against Vampire 149 and E 108). On the 325 all three
-solve, median wall is 13.2 ms native, 125.9 ms Vampire, 23.0 ms E, but total time is higher.
+(450 problems, CNF_UNS_RFO_SEQ_HRN): native 385, Vampire 415, E 372 (held-out half: 188, 204, 183;
+held-out problems that keep equality after unfolding: 122, 130, 131), every native proof checked,
+up from 340. An earlier figure of 401 is withdrawn: simultaneous superposition then also rewrote the
+equation's own condition literals, which is unsound (`tests/sim-conditional-equation.p` is a
+satisfiable set the old build "refuted"), and 12 of those proofs fail the fixed checker. What
+closed most of the gap: literal selection as E applies it
+(`--sel 8`, `--sel 9`: a clause with a negative literal always selects one, even when its head is
+maximal, so units feed rules forward), goal naming (`--tgt 1`, after Twee's goal transformation as
+in Vampire's `tgt=ground`: fresh constants name the goal's ground subterms by acyclic definitions,
+which the checker accepts only as such), E's five clause queues (`--eh`), simultaneous superposition
+(`--sim`, rewriting only the target clause), and ordered rewriting switchable per setting (`--orw`),
+with schedules refitted on the training halves (`bench/sched-eq-v4.txt`, and `bench/sched-uf-v3.txt`
+for the 162 problems unfolding leaves without equality, where native solves 134 against Vampire 149
+and E 108). These features came from studying problems Vampire or E win, some of them in the held-out
+half; the schedules saw only the training half. On the 352 all three solve: median wall 13.4 ms
+native, 131.9 ms Vampire, 26.2 ms E; total wall 295 s, 352 s, 267 s; median peak memory 3.1 MB,
+9.8 MB, 6.1 MB; median proof steps 35, 32.5, 38. Native is faster than Vampire on 301 of the 352.
+Open: Vampire solves 31 native does not (LCL condensed detachment 16, COL combinatory logic 8, ANA 2),
+E is ahead on held-out equality problems, and native's largest peak memory is 158 MB against
+Vampire's 99 MB. Receipts: `reasoning/receipts-terms/v6b-soundness`.
+
+Learning across problems. Every checked proof can feed two stores built from the training half
+(`learn/build.py`, `learn/hints.py`). A lemma library (`--lem K`, file in `HYPER_LIB`) adds proved
+clauses as inputs; a proof that uses one carries the lemma's own proof, which `check_hyp.py` replays
+from the current problem's clauses, and a lemma loads only when every clause it cites is present
+unchanged and the problem unfolds the same definitions. Hints (`--hint W`, file in `HYPER_HINTS`)
+only lower the weight of clauses that match a clause from an earlier proof, so they never enter a
+proof. The settings using them were swept by cross-fitting (each training problem saw only stores
+from the other fold), then the schedules were refit (`bench/sched-eq-v5.txt`, `bench/sched-uf-v4.txt`,
+now built into the prover). On the held-out half, with stores from the whole training half: native
+191, Vampire 204, E 183 (188 before; the four gains are LCL-3 condensed detachment problems, one
+LCL-3 problem was lost), every proof checked. Learning has not yet helped any equality problem. On
+the 172 held-out problems all three solve: median 13.1 ms, 136.4 ms, 31.8 ms; median peak memory
+3.1 MB, 9.9 MB, 6.3 MB. Receipts: `reasoning/receipts-terms/v7-learning`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
 

@@ -1,0 +1,16 @@
+s5-ud6.jsonl	0.05	+39
+s5-u8.jsonl	0.05	+5
+s5-ua7.jsonl	0.1	+4
+s5-ua4.jsonl	0.05	+1
+s5-ud1.jsonl	0.05	+1
+s5-ud6.jsonl	0.5	+7
+s5-uh1.jsonl	1	+6
+s5-uh1.jsonl	2	+3
+s5-uc6.jsonl	1	+1
+s5-ue5.jsonl	1	+1
+s5-uh3.jsonl	1	+1
+s5-ue5.jsonl	2	+1
+s5-uh1.jsonl	5	+2
+s5-ua4.jsonl	5	+1
+s5-uh5.jsonl	5	+1
+# 74 solved in 23.80 s of schedule
