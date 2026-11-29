@@ -3,5 +3,6 @@ set -eu
 cd "$(dirname "$0")"
 export PYTHONDONTWRITEBYTECODE=1
 python3 -W error replay.py
+python3 -W error stairs_replay.py
 python3 -W error crc/replay.py
 python3 -W error crc/compare.py
