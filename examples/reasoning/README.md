@@ -68,22 +68,26 @@ Every native proof checks. Native solves 3 that neither baseline solves. On the 
 solve, median wall is 18.6 ms native, 21.3 ms Vampire, 12.9 ms E, and median peak memory 2.1 MB,
 9.2 MB, 5.7 MB. Open: E solves 20 problems native does not, mostly condensed-detachment logic
 calculi (LCL), and is faster by median. The equality class
-(450 problems, CNF_UNS_RFO_SEQ_HRN): native 401, Vampire 415, E 372 (held-out half: 198, 204, 183;
-held-out problems that keep equality after unfolding: 130, 130, 131), every native proof checked,
-up from 340 with no problem lost. What closed most of the gap: literal selection as E applies it
+(450 problems, CNF_UNS_RFO_SEQ_HRN): native 385, Vampire 415, E 372 (held-out half: 188, 204, 183;
+held-out problems that keep equality after unfolding: 122, 130, 131), every native proof checked,
+up from 340. An earlier figure of 401 is withdrawn: simultaneous superposition then also rewrote the
+equation's own condition literals, which is unsound (`tests/sim-conditional-equation.p` is a
+satisfiable set the old build "refuted"), and 12 of those proofs fail the fixed checker. What
+closed most of the gap: literal selection as E applies it
 (`--sel 8`, `--sel 9`: a clause with a negative literal always selects one, even when its head is
 maximal, so units feed rules forward), goal naming (`--tgt 1`, after Twee's goal transformation as
 in Vampire's `tgt=ground`: fresh constants name the goal's ground subterms by acyclic definitions,
 which the checker accepts only as such), E's five clause queues (`--eh`), simultaneous superposition
-(`--sim`), and ordered rewriting switchable per setting (`--orw`), with schedules refitted on the
-training halves (`bench/sched-eq-v4.txt`, and `bench/sched-uf-v3.txt` for the 162 problems
-unfolding leaves without equality, where native solves 138 against Vampire 149 and E 108). These
-features came from studying problems Vampire or E win, some of them in the held-out half; the
-schedules saw only the training half. On the 355 all three solve: median wall 11.5 ms native,
-133.0 ms Vampire, 26.8 ms E; total wall 191 s, 365 s, 288 s; median peak memory 3.1 MB, 9.8 MB,
-6.2 MB; median proof steps 34, 33, 38. Native is faster than Vampire on 312 of the 355. Open:
-Vampire solves 25 native does not (LCL condensed detachment 13, COL combinatory logic 7, ANA 2),
-and native's largest peak memory is 178 MB against Vampire's 99 MB.
+(`--sim`, rewriting only the target clause), and ordered rewriting switchable per setting (`--orw`),
+with schedules refitted on the training halves (`bench/sched-eq-v4.txt`, and `bench/sched-uf-v3.txt`
+for the 162 problems unfolding leaves without equality, where native solves 134 against Vampire 149
+and E 108). These features came from studying problems Vampire or E win, some of them in the held-out
+half; the schedules saw only the training half. On the 352 all three solve: median wall 13.4 ms
+native, 131.9 ms Vampire, 26.2 ms E; total wall 295 s, 352 s, 267 s; median peak memory 3.1 MB,
+9.8 MB, 6.1 MB; median proof steps 35, 32.5, 38. Native is faster than Vampire on 301 of the 352.
+Open: Vampire solves 31 native does not (LCL condensed detachment 16, COL combinatory logic 8, ANA 2),
+E is ahead on held-out equality problems, and native's largest peak memory is 158 MB against
+Vampire's 99 MB. Receipts: `reasoning/receipts-terms/v6b-soundness`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
 
