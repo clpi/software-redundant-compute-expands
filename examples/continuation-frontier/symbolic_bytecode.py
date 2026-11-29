@@ -179,7 +179,7 @@ def compare(a,b):
     return None if mismatches else tuple(map(max,zip(*credits))),mismatches,pairs
 
 
-def main():
+def pinned_cuts():
     if sys.implementation.name!='cpython' or sys.version_info[:3]!=(3,12,14):
         raise ValueError('requires pinned interpreter family')
     fs=(old,replacement,omitted_refusal)
@@ -190,7 +190,11 @@ def main():
         '06deac68e4b41d278a5c204314e4464ffd831bb8215eb84ce8feb521b11d79b1',
         'd77210745a0471b54fcabb1da9ada5f348272051bb6c1c67bd15e3d14658f5c6',
     ), 'compiled artifact identity mismatch')
-    cuts=list(map(resolve,fs))
+    return fs, digest, tuple(map(resolve,fs))
+
+
+def main():
+    fs, digest, cuts = pinned_cuts()
     def nonlinear(x):
         return (0,x*x)
     try:

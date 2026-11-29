@@ -8,3 +8,4 @@ python3 -E -B -W error crc/compare.py
 python3 -E -B -W error cover_replay.py
 python3 -E -B -W error symbolic_bytecode.py
 python3 -E -B -O -W error symbolic_replay_controls.py
+python3 -E -B -O -W error budget_replay.py
