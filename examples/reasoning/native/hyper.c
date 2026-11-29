@@ -1432,12 +1432,14 @@ static int ep_conv(int t) {
     if (ISVAR(t) || T[t].f != EQ) return t;
     int a[2] = { ARG(t, 0), ARG(t, 1) }; return mk(EQP, 2, a);
 }
-static void ep_rule(int head, int nb, const int *body, int nv) {
-    char nm[32]; snprintf(nm, sizeof nm, "$ep_%d", EP_K++); add_rule(head, nb, body, nv, sym_of(nm, -1), NR, 0);
+static void ep_rule(int head, int nb, const int *body, int nv) {   /* a name no problem clause has */
+    char nm[32]; int s, clash;
+    do { snprintf(nm, sizeof nm, "$ep_%d", EP_K++); s = sym_of(nm, -1); clash = 0; for (int r = 0; r < EP_NR0 && !clash; r++) clash = R[r].name == s; } while (clash);
+    add_rule(head, nb, body, nv, s, NR, 0);
 }
 static void ep_cong(int f, int n, int pred) {   /* f(X0..Xn-1) with Xi replaced by Y=Xn */
     int a[64], b[64];
-    for (int i = 0; i < n && n < 63; i++) {
+    for (int i = 0; i < n && n <= 64; i++) {
         for (int j = 0; j < n; j++) a[j] = b[j] = mkvar(j); b[i] = mkvar(n);
         int l = mk(f, n, a), r = mk(f, n, b), e[2] = { mkvar(i), mkvar(n) }, eq = mk(EQP, 2, e);
         if (pred) { int body[2] = { l, eq }; ep_rule(r, 2, body, n + 1); }
@@ -1467,7 +1469,7 @@ static int ep_on(void) {
     { int x[2] = { mkvar(0), mkvar(1) }, y[2] = { mkvar(1), mkvar(2) }, z[2] = { mkvar(0), mkvar(2) }; int b[2] = { mk(EQP, 2, x), mk(EQP, 2, y) }; ep_rule(mk(EQP, 2, z), 2, b, 3); }
     for (int f = 0; f < nsy; f++) {
         if (EPM >= 2 && fn[f] && f != EQ && f != EQP) ep_cong(f, sym_arity(f), 0);
-        if (EPM >= 3 && pr[f] && !fn[f] && f != EQ && f != EQP && sym_arity(f) > 0) ep_cong(f, sym_arity(f), 1);
+        if (EPM >= 3 && pr[f] && f != EQ && f != EQP && sym_arity(f) > 0) ep_cong(f, sym_arity(f), 1);
     }
     free(fn); free(pr);
     HAS_EQ = 0; return 1;

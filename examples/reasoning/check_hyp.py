@@ -361,7 +361,7 @@ def ep_axiom(cl):
     congruence p(..Y..) <- p(..X..), X=Y, where the other arguments are distinct variables"""
     h, b = cl
     isv = lambda t: t[0] == "?"
-    if h is None:
+    if h is None or (h[0] == "=" and len(h) != 3) or any(a[0] == "=" and len(a) != 3 for a in b):
         return "not an equality axiom"
     if h[0] == "=" and isv(h[1]) and h[1] == h[2] and not b:
         return None

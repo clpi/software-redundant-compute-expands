@@ -21,6 +21,10 @@ CASES = [
     ("a fact", ("p", ("a",)), [], False),
     ("constants", ("=", ("a",), ("b",)), [("=", X, Y)], False),
     ("a non-variable argument", ("=", ("f", ("a",)), ("f", Y)), [("=", ("a",), Y)], False),
+    ("an equation without sides", ("=",), [], False),
+    ("an equation with one side", ("=", X), [], False),
+    ("a body equation without sides", ("=", X, X), [("=",)], False),
+    ("a body equation with one side", ("p", X), [("p", X), ("=", X)], False),
 ]
 bad = [name for name, h, b, want in CASES if (ep_axiom((h, b)) is None) != want]
 print("FAILED: " + ", ".join(bad) if bad else f"all {len(CASES)} pass")
