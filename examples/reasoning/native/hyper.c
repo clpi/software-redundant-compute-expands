@@ -30,6 +30,7 @@ typedef struct { char *name; int arity; } sym;
 static sym *SY; static int NSY, CSY;
 static int *SYH; static int SYHC;
 static uint64_t hstr(const char *s, int a) { uint64_t h = 1469598103934665603ULL ^ (uint64_t)a; while (*s) h = (h ^ (unsigned char)*s++) * 1099511628211ULL; return h; }
+static char *INC[64]; static int NINC;   /* the files the problem includes, for hints */
 static int sym_of(const char *s, int a) {
     if (!SYHC) { SYHC = 1024; SYH = xmalloc(SYHC * sizeof(int)); for (int i = 0; i < SYHC; i++) SYH[i] = -1; }
     uint64_t h = hstr(s, a) & (SYHC - 1);
@@ -257,6 +258,7 @@ static void parse_toks(const char *root, char **sel, int nsel) {
             if (at(",")) { TI++; expect("["); has = 1; while (TI < NTK && !at("]")) { if (!at(",")) { if (ns < 4096) sub[ns++] = TK[TI].s; } TI++; } expect("]"); }
             expect(")"); expect(".");
             char name[4096]; size_t L = strlen(fn); snprintf(name, sizeof name, "%s/%.*s", root, (int)(L - 2), fn + 1);
+            if (NINC < 64) INC[NINC++] = strndup(fn + 1, L - 2);
             int savTI = TI, savN = NTK; tok *savT = TK; int savC = CTK; TK = NULL; NTK = CTK = 0;
             parse_file(name, root, has ? sub : NULL, has ? ns : -1);
             TK = savT; NTK = savN; CTK = savC; TI = savTI;
@@ -412,7 +414,7 @@ static void give(int u) {
 
 /* ---------------- proof output */
 static void put_str(FILE *f, const char *s) { fputc('"', f); for (; *s; s++) { if (*s == '"' || *s == '\\') fputc('\\', f); fputc(*s, f); } fputc('"', f); }
-static void put_unfold(FILE *f);
+static void put_unfold(FILE *f); static void put_lemma_proof(FILE *f, int src);
 static void put_term(FILE *f, int t) {
     if (ISVAR(t)) { fprintf(f, "\"?%d\"", VNO(t)); return; }
     fputc('[', f); put_str(f, SY[T[t].f].name);
@@ -494,7 +496,7 @@ static int kbo(int s, int t) {
     if (r == KLT) return le ? KLT : KINC;
     return r;
 }
-typedef struct { int head, nb, b0, w, w2, p1, p2, lit, src, pp0, plen; long age; char st, eh, kind, dir, sos, sim; uint64_t eb; } clause;   /* src: problem clause for an input; kind 0 resolution, 1 superposition (dir, path), 2 equality resolution */
+typedef struct { int head, nb, b0, w, w2, p1, p2, lit, src, pp0, plen; long age; char st, eh, kind, dir, sos, sim, hnt; uint64_t eb; } clause;   /* src: problem clause for an input; kind 0 resolution, 1 superposition (dir, path), 2 equality resolution */
 static clause *C; static int NC, CC;
 static int FW = 2, VW = 1, LP = 0; static double HM = 1.0;   /* clause weight: symbols FW, variables VW, head times HM, LP per body literal */
 /* goal-relative weight (--gw G): a symbol that occurs in a goal clause of the input weighs G instead of FW */
@@ -522,6 +524,7 @@ static int icmp(const void *a, const void *b) { int x = *(const int *)a, y = *(c
 static int lwt(int t) { if (GTW) return lwt_gt(t, 0); if (!GW) return FW * (T[t].w - T[t].vo) + VW * T[t].vo; int g = gcount(t); return FW * (T[t].w - T[t].vo - g) + GW * g + VW * T[t].vo; }
 static int *CB; static long NCB, CCB;
 static dtree RH, RB, SH, SU, SG;   /* SH: heads of active non-units, SU: active units */   /* active: eligible heads, eligible body literals; subsumption: heads, first literal of headless */
+static int HINTW = 0; static int hint_match(int c); static void hints_on(void);
 static int *QW, *QA, *QS2, *QW2; static long NQW, NQA, CQW, CQA, NQS, CQS, NQW2, CQW2;   /* by weight, by age, goal clauses (no head) by weight */
 static int clw(int a, int b) { return C[a].w < C[b].w || (C[a].w == C[b].w && C[a].age < C[b].age); }
 static int clw2(int a, int b) { return C[a].w2 < C[b].w2 || (C[a].w2 == C[b].w2 && C[a].age < C[b].age); }
@@ -704,7 +707,7 @@ static void eh_parse(const char *spec) {
 static void eh_keep(int c) {
     for (int q = 0; q < NEHQ; q++) { hent e; e.c = c; e.age = C[c].age; char k = EHK[q];
         e.pr = (k == 's' || k == 'r') ? !C[c].sos : k == 'n' ? C[c].head < 0 : 0;
-        e.w = k == 'f' ? 0 : ewt(c, EHP[q]); ehpush(q, e); }
+        e.w = k == 'f' ? 0 : ewt(c, EHP[q]); if (C[c].hnt && HINTW) e.w = e.w / HINTW + 1; ehpush(q, e); }
 }
 static void set_w(int c) {
     clause *x = &C[c]; int h = x->head, nb = x->nb; const int *b = CB + x->b0;
@@ -724,7 +727,7 @@ static int new_clause(int hd, int hb, int *lits, int *banks, int n, int p1, int 
     if (NCB + nb > CCB) { while (NCB + nb > CCB) CCB = CCB ? CCB * 2 : 1 << 16; CB = xrealloc(CB, CCB * sizeof(int)); }
     int c = NC++; clause *x = &C[c]; x->head = h; x->nb = nb; x->b0 = (int)NCB; memcpy(CB + NCB, b, nb * sizeof(int)); NCB += nb;
     set_w(c);
-    x->p1 = p1; x->p2 = p2; x->lit = lit; x->src = src; x->age = AGE++; x->st = 0; x->kind = 0; x->dir = 0; x->sim = 0; x->pp0 = 0; x->plen = 0;
+    x->p1 = p1; x->p2 = p2; x->lit = lit; x->src = src; x->age = AGE++; x->st = 0; x->kind = 0; x->dir = 0; x->sim = 0; x->hnt = 0; x->pp0 = 0; x->plen = 0;
     x->sos = src >= 0 ? (char)R[src].conj : (char)((p1 >= 0 && C[p1].sos) || (p2 >= 0 && C[p2].sos));
     return c;
 }
@@ -924,6 +927,7 @@ static void finish(int c) {
     if (MAXW && C[c].w > MAXW) { DROPPED = 1; return; }
     if (csubsumed(c)) { SUBS_FWD++; return; }
     if (HAS_EQ && ESUB && esubsumed(c)) { SUBS_FWD++; return; }
+    if (HINTW && hint_match(c)) { C[c].hnt = 1; C[c].w = C[c].w / HINTW + 1; C[c].w2 = C[c].w2 / HINTW + 1; }
     keep_clause(c);
     /* a positive unit that unifies with a one-literal goal refutes at once */
     if (C[c].head >= 0 && C[c].nb == 0)
@@ -1010,7 +1014,7 @@ static void res_give(int g) {
 static void put_clause(FILE *f, int c) {
     fprintf(f, "{\"id\":%d,\"head\":", c); if (C[c].head >= 0) put_term(f, C[c].head); else fputs("null", f);
     fputs(",\"body\":[", f); for (int i = 0; i < C[c].nb; i++) { if (i) fputc(',', f); put_term(f, LIT(c, i)); } fputc(']', f);
-    if (C[c].src >= 0) { fputs(",\"input\":", f); put_str(f, SY[R[C[c].src].name].name); put_unfold(f); }
+    if (C[c].src >= 0) { fputs(",\"input\":", f); put_str(f, SY[R[C[c].src].name].name); put_unfold(f); put_lemma_proof(f, C[c].src); }
     else if (C[c].kind == 1) { fprintf(f, ",\"rule\":\"sup\",\"from\":[%d,%d,%d],\"dir\":%d,\"path\":[", C[c].p1, C[c].p2, C[c].lit, C[c].dir);
         for (int i = 0; i < C[c].plen; i++) fprintf(f, "%s%d", i ? "," : "", PB[C[c].pp0 + i]);
         fputc(']', f); if (C[c].sim) fputs(",\"sim\":1", f); }
@@ -1159,6 +1163,7 @@ static int res_run(double ratio) {
     for (int r = 0; r < NR && RREF < 0; r++) { int banks[MAXB]; for (int i = 0; i < R[r].nb; i++) banks[i] = 0; int c = new_clause(R[r].head, 0, R[r].body, banks, R[r].nb, -1, -1, -1, r); if (c >= 0) keep_clause(c); }
     long picks = 0;
     int ninput = NC;
+    hints_on();
     for (int c = 0; c < ninput; c++) if (C[c].head < 0 && C[c].nb == 1 && NGOAL1 < 256) GOAL1[NGOAL1++] = c;
     for (int c = 0; c < ninput && RREF < 0; c++) if (C[c].st == 0) res_give(c);   /* the input clauses first, as E does */
     long next_sat = 100;
@@ -1242,11 +1247,129 @@ static void put_unfold(FILE *f) {
     if (!NDEF) return;
     fputs(",\"unfold\":[", f); for (int i = 0; i < NDEF; i++) { if (i) fputc(',', f); fputc('[', f); put_str(f, SY[DEFNAME[i]].name); fprintf(f, ",%d]", DEFDIR[i]); } fputc(']', f);
 }
-static void tgt_on(void); static void tgt_off(void);
+static void tgt_on(void); static void tgt_off(void); static void lem_on(void); static void lem_off(void);
 static int attempt(double limit, int ratio, const char *base, const char *pj, int loud) {
-    tgt_on(); int st = attempt_inner(limit, ratio, base, pj, loud); tgt_off();
+    lem_on(); tgt_on(); int st = attempt_inner(limit, ratio, base, pj, loud); tgt_off(); lem_off();
     if (st < 0 && HAS_EQ) { if (loud) printf("%% SZS status GaveUp for %s\n%% reason saturated without a refutation, which proves nothing with equality\n", base); return 0; }
     return st;
+}
+/* ---------------- a lemma library learned from earlier proofs (--lib FILE, --lem K).
+   Each line of FILE is a lemma proved in an earlier problem: {"lemma": clause, "inputs": [{"name",
+   "head", "body"}...], "proof": [steps], "uses": n}. A lemma applies here only if every problem
+   clause its proof cites is present under the same name with the same clause (up to renaming of
+   variables); then the K most used applicable lemmas join the input as clauses named $lem_I, and a
+   proof that uses one carries the lemma's own proof, which the checker replays from this problem's
+   clauses. Nothing is trusted: a reused lemma is checked like any other step. */
+typedef struct jv { char t; char *s; int n; struct jv **a; char **k; const char *b, *e; } jv;
+static const char *JP;
+static void jws(void) { while (*JP == ' ' || *JP == '\t' || *JP == '\n' || *JP == '\r') JP++; }
+static jv *jparse(void) {
+    jws(); jv *v = xmalloc(sizeof(jv)); memset(v, 0, sizeof(jv)); v->b = JP;
+    if (*JP == '"') { JP++; char *buf = xmalloc(strlen(JP) + 1); int n = 0;
+        while (*JP && *JP != '"') { if (*JP == '\\' && JP[1]) JP++; buf[n++] = *JP++; } buf[n] = 0; if (*JP == '"') JP++; v->t = 's'; v->s = buf; }
+    else if (*JP == '[' || *JP == '{') { char close = *JP == '[' ? ']' : '}'; v->t = *JP == '[' ? 'a' : 'o'; JP++; int cap = 4; v->a = xmalloc(cap * sizeof(jv *)); if (v->t == 'o') v->k = xmalloc(cap * sizeof(char *));
+        jws(); while (*JP && *JP != close) {
+            if (v->n == cap) { cap *= 2; v->a = xrealloc(v->a, cap * sizeof(jv *)); if (v->t == 'o') v->k = xrealloc(v->k, cap * sizeof(char *)); }
+            if (v->t == 'o') { jv *key = jparse(); v->k[v->n] = key ? key->s : NULL; jws(); if (*JP == ':') JP++; }
+            v->a[v->n++] = jparse(); jws(); if (*JP == ',') { JP++; jws(); } }
+        if (*JP == close) JP++; }
+    else { while (*JP && *JP != ',' && *JP != ']' && *JP != '}') JP++; v->t = 'l'; }
+    v->e = JP; return v;
+}
+static jv *jget(jv *o, const char *k) { if (!o || o->t != 'o') return NULL; for (int i = 0; i < o->n; i++) if (o->k[i] && !strcmp(o->k[i], k)) return o->a[i]; return NULL; }
+static int JVN; static char *JVS[MAXV];
+static int jterm(jv *v) {   /* -2 if malformed */
+    if (!v) return -2;
+    if (v->t == 's') { if (v->s[0] != '?') return -2; for (int i = 0; i < JVN; i++) if (!strcmp(JVS[i], v->s)) return mkvar(i); if (JVN >= MAXV) return -2; JVS[JVN] = v->s; return mkvar(JVN++); }
+    if (v->t != 'a' || v->n < 1 || v->a[0]->t != 's' || v->n > 65) return -2;
+    int a[64]; for (int i = 1; i < v->n; i++) { a[i - 1] = jterm(v->a[i]); if (a[i - 1] == -2) return -2; }
+    const char *nm = v->a[0]->s; int f = !strcmp(nm, "=") ? (EQ >= 0 ? EQ : (EQ = sym_of("=", 2))) : sym_of(nm, v->n - 1);
+    return mk(f, v->n - 1, a);
+}
+static int jclause(jv *o, int *head, int *body, int *nb) {   /* fresh variable numbering per clause */
+    JVN = 0; jv *h = jget(o, "head"), *b = jget(o, "body"); if (!b || b->t != 'a' || b->n > MAXB - 2) return 0;
+    *head = h && h->t != 'l' ? jterm(h) : -1; if (*head == -2) return 0;
+    *nb = b->n; for (int i = 0; i < b->n; i++) { body[i] = jterm(b->a[i]); if (body[i] == -2) return 0; }
+    return 1;
+}
+static void canon(char **p, char *end, int t, int *map, int *nm) {
+    if (*p >= end - 16) return;
+    if (ISVAR(t)) { int v = VNO(t), k = -1; for (int i = 0; i < *nm; i++) if (map[i] == v) k = i; if (k < 0) { k = *nm; map[(*nm)++] = v; } *p += sprintf(*p, "?%d", k); return; }
+    *p += snprintf(*p, end - *p, "%d(", T[t].f); for (int i = 0; i < T[t].n; i++) { canon(p, end, ARG(t, i), map, nm); *(*p)++ = ','; } *(*p)++ = ')'; **p = 0;
+}
+static void canon_clause(char *buf, int len, int head, const int *body, int nb) {
+    char *p = buf, *end = buf + len; int map[MAXV], nm = 0; *p = 0;
+    if (head >= 0) canon(&p, end, head, map, &nm); if (p < end - 2) *p++ = '|';
+    for (int i = 0; i < nb; i++) { canon(&p, end, body[i], map, &nm); if (p < end - 2) *p++ = ';'; } *p = 0;
+}
+typedef struct { int head, nb, body[MAXB], nv, uses, size; char *proof; } lemma;
+static const char *LIBP, *HINTP; static int LIBLOADED, HINTLOADED;
+static lemma *LIB; static int NLIB, CLIB, *LIBOK, NLIBOK, LEMK = 0, LEM_NR0 = -1;
+static int lem_cmp(const void *a, const void *b) { const lemma *x = &LIB[*(const int *)a], *y = &LIB[*(const int *)b]; return x->uses != y->uses ? y->uses - x->uses : x->size - y->size; }
+static void lib_load(const char *path) {
+    FILE *f = fopen(path, "r"); if (!f) return;
+    static char *line; static size_t cap; ssize_t n; static char c1[1 << 16], c2[1 << 16];
+    while ((n = getline(&line, &cap, f)) > 0) {
+        JP = line; jv *o = jparse(); jv *lm = jget(o, "lemma"), *ins = jget(o, "inputs"), *pf = jget(o, "proof"), *u = jget(o, "uses");
+        if (!lm || !ins || ins->t != 'a' || !pf || pf->t != 'a') continue;
+        /* the proof's input steps were unfolded with its problem's definitions: they must be ours too */
+        jv *uf = jget(o, "unfold"); int ok = (uf && uf->t == 'a' ? uf->n : 0) == NDEF;
+        for (int i = 0; ok && i < NDEF; i++) { jv *d = uf->a[i]; ok = d->t == 'a' && d->n == 2 && d->a[0]->t == 's' && !strcmp(d->a[0]->s, SY[DEFNAME[i]].name) && atoi(d->a[1]->b) == DEFDIR[i]; }
+        for (int i = 0; i < ins->n && ok; i++) {   /* every cited clause must be here, unchanged */
+            jv *nmv = jget(ins->a[i], "name"); int h, b[MAXB], nb; if (!nmv || nmv->t != 's' || !jclause(ins->a[i], &h, b, &nb)) { ok = 0; break; }
+            canon_clause(c1, sizeof c1, h, b, nb); int found = 0;
+            for (int r = 0; r < NR && !found; r++) if (!strcmp(SY[R[r].name].name, nmv->s)) { canon_clause(c2, sizeof c2, R[r].head, R[r].body, R[r].nb); found = !strcmp(c1, c2); }
+            ok = found;
+        }
+        if (!ok) continue;
+        if (NLIB == CLIB) { CLIB = CLIB ? 2 * CLIB : 256; LIB = xrealloc(LIB, CLIB * sizeof(lemma)); }
+        lemma *L = &LIB[NLIB]; if (!jclause(lm, &L->head, L->body, &L->nb)) continue;
+        L->nv = JVN; L->uses = u && u->t == 'l' ? atoi(u->b) : 1; L->size = (L->head >= 0 ? T[L->head].w : 0); for (int i = 0; i < L->nb; i++) L->size += T[L->body[i]].w;
+        L->proof = strndup(pf->b, pf->e - pf->b); NLIB++;
+    }
+    fclose(f);
+    LIBOK = xmalloc((NLIB + 1) * sizeof(int)); NLIBOK = NLIB; for (int i = 0; i < NLIB; i++) LIBOK[i] = i; qsort(LIBOK, NLIBOK, sizeof(int), lem_cmp);
+}
+static void lem_on(void) {
+    if (LEMK && LIBP && !LIBLOADED) { LIBLOADED = 1; lib_load(LIBP); }
+    if (!LEMK || !NLIBOK) return; LEM_NR0 = NR;
+    for (int i = 0; i < NLIBOK && i < LEMK; i++) { lemma *L = &LIB[LIBOK[i]]; char nm[32]; snprintf(nm, sizeof nm, "$lem_%d", LIBOK[i]);
+        add_rule(L->head, L->nb, L->body, L->nv, sym_of(nm, -1), NR, 0); }
+}
+static void lem_off(void) { if (LEM_NR0 < 0) return; NR = LEM_NR0; LEM_NR0 = -1; }
+static void put_lemma_proof(FILE *f, int src) { const char *nm = SY[R[src].name].name; if (strncmp(nm, "$lem_", 5)) return; int i = atoi(nm + 5); if (i >= 0 && i < NLIB) { fputs(",\"lemma_proof\":", f); fputs(LIB[i].proof, f); } }
+/* ---------------- hints from earlier proofs (--hints FILE, --hint W), after Veroff's hints
+   strategy: every clause of an earlier checked proof in a problem with the same included axiom
+   files is a hint, and a new clause that subsumes a hint or is subsumed by one has its weight
+   divided by W, so the search revisits what worked before. Hints only steer the clause choice; they
+   never enter a proof, so they need no justification. Lines: {"clause": {"head","body"}, "inc": [...]} */
+typedef struct { int head, nb, body[MAXB]; } hintc;
+static hintc *HNT; static int NHNT, CHNT, *HCL, NHCL; static dtree HINTD;
+static void hints_load(const char *path) {
+    FILE *f = fopen(path, "r"); if (!f) return; static char *line; static size_t cap;
+    while (getline(&line, &cap, f) > 0) {
+        JP = line; jv *o = jparse(); jv *cl = jget(o, "clause"), *inc = jget(o, "inc"); if (!cl || !inc || inc->t != 'a' || !inc->n) continue;
+        int ok = 1; for (int i = 0; i < inc->n && ok; i++) { int f2 = 0; for (int j = 0; j < NINC; j++) if (inc->a[i]->t == 's' && !strcmp(inc->a[i]->s, INC[j])) f2 = 1; ok = f2; }
+        if (!ok) continue;
+        int nsy = NSY; if (NHNT == CHNT) { CHNT = CHNT ? 2 * CHNT : 1024; HNT = xrealloc(HNT, CHNT * sizeof(hintc)); }
+        hintc *h = &HNT[NHNT]; if (!jclause(cl, &h->head, h->body, &h->nb) || NSY != nsy) continue;   /* a symbol this problem lacks: no use */
+        NHNT++;
+    }
+    fclose(f);
+}
+static void hints_on(void) {   /* per attempt: hint clauses, never active, indexed by each literal */
+    if (HINTW && HINTP && !HINTLOADED) { HINTLOADED = 1; hints_load(HINTP); }
+    if (!HINTW || !NHNT) return; dt_init(&HINTD); HCL = xmalloc(NHNT * sizeof(int)); NHCL = 0;
+    for (int i = 0; i < NHNT; i++) { int banks[MAXB] = { 0 }; int c = new_clause(HNT[i].head, 0, HNT[i].body, banks, HNT[i].nb, -1, -1, -1, -1); if (c < 0) continue; C[c].st = 4;
+        if (C[c].head >= 0) dt_insert(&HINTD, C[c].head, c); for (int k = 0; k < C[c].nb; k++) dt_insert(&HINTD, LIT(c, k), c); HCL[NHCL++] = c; }
+}
+static int hint_match(int c) {
+    if (!NHCL) return 0; int lits[MAXB], n = 0; if (C[c].head >= 0) lits[n++] = C[c].head; for (int k = 0; k < C[c].nb && n < MAXB; k++) lits[n++] = LIT(c, k);
+    for (int i = 0; i < n; i++) {
+        flatten(lits[i]); NCAND = 0; dt_gen(&HINTD, 0, 0); for (long j = 0; j < NCAND && j < 64; j++) if (subsumes(CAND[j], c)) return 1;
+        flatten(lits[i]); NCAND = 0; dt_inst(&HINTD, 0, 0); for (long j = 0; j < NCAND && j < 64; j++) if (subsumes(c, CAND[j])) return 1;
+    }
+    return 0;
 }
 /* ---------------- goal naming (--tgt 1, after Twee's goal transformation, Vampire's tgt=ground).
    Every ground compound subterm s of a goal clause gets a fresh constant c and the unit equation
@@ -1381,7 +1504,7 @@ static const config *SCH = SCHED; static int NSCH = sizeof SCHED / sizeof SCHED[
 static void apply_args(const char *a) {   /* a setting is a string of the command-line options */
     char buf[512]; snprintf(buf, sizeof buf, "%s", a); char *tok[32]; int n = 0;
     for (char *t = strtok(buf, " "); t && n < 32; t = strtok(NULL, " ")) tok[n++] = t;
-    MAGIC = RES = 0; MAXW = 0; FW = 2; VW = 1; HM = 1.0; LP = 0; SELMODE = 0; GW = 0; PREC = 0; KWON = 0; W2ON = 0; SOSM = 0; SATC = 0; SIMM = 0; EW1 = EW2 = 0; GTW = 0; TGTM = 0; NEHQ = 0; ORW = ORW0;
+    MAGIC = RES = 0; MAXW = 0; FW = 2; VW = 1; HM = 1.0; LP = 0; SELMODE = 0; GW = 0; PREC = 0; KWON = 0; W2ON = 0; SOSM = 0; SATC = 0; SIMM = 0; EW1 = EW2 = 0; GTW = 0; TGTM = 0; NEHQ = 0; ORW = ORW0; LEMK = 0; HINTW = 0;
     for (int i = 0; i < n; i++) {
         if (!strcmp(tok[i], "--magic")) MAGIC = 1;
         else if (!strcmp(tok[i], "--res")) RES = 1;
@@ -1396,6 +1519,8 @@ static void apply_args(const char *a) {   /* a setting is a string of the comman
         else if (!strcmp(tok[i], "--sos") && i + 1 < n) SOSM = atoi(tok[++i]);
         else if (!strcmp(tok[i], "--satc") && i + 1 < n) SATC = atoi(tok[++i]);
         else if (!strcmp(tok[i], "--sim") && i + 1 < n) SIMM = atoi(tok[++i]);
+        else if (!strcmp(tok[i], "--hint") && i + 1 < n) HINTW = atoi(tok[++i]);
+        else if (!strcmp(tok[i], "--lem") && i + 1 < n) LEMK = atoi(tok[++i]);
         else if (!strcmp(tok[i], "--orw") && i + 1 < n) ORW = ORW0 && atoi(tok[++i]);
         else if (!strcmp(tok[i], "--eh") && i + 1 < n) eh_parse(tok[++i]);
         else if (!strcmp(tok[i], "--tgt") && i + 1 < n) TGTM = atoi(tok[++i]);
@@ -1456,6 +1581,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--sos") && i + 1 < argc) SOSM = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--satc") && i + 1 < argc) SATC = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--sim") && i + 1 < argc) SIMM = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--hint") && i + 1 < argc) HINTW = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--lem") && i + 1 < argc) LEMK = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--orw") && i + 1 < argc) ORW = ORW0 && atoi(argv[++i]);
         else if (!strcmp(argv[i], "--eh") && i + 1 < argc) eh_parse(argv[++i]);
         else if (!strcmp(argv[i], "--tgt") && i + 1 < argc) TGTM = atoi(argv[++i]);
@@ -1475,6 +1602,7 @@ int main(int argc, char **argv) {
     const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
     if (getenv("HYPER_DUMP")) for (int r = 0; r < NR; r++) { fprintf(stderr, "%s: head %d nb %d nv %d\n", SY[R[r].name].name, R[r].head, R[r].nb, R[r].nv); }
     tgt_prepare();
+    { LIBP = getenv("HYPER_LIB"); for (int i = 2; i + 1 < argc; i++) if (!strcmp(argv[i], "--lib")) LIBP = argv[i + 1]; HINTP = getenv("HYPER_HINTS"); for (int i = 2; i + 1 < argc; i++) if (!strcmp(argv[i], "--hints")) HINTP = argv[i + 1]; }   /* loaded by the first attempt that uses them */
     EQSYM = EQ;
     if (getenv("HYPER_CLASS")) { printf("%s eq %d defs %d out %d\n", base, HAS_EQ, NDEF, OUT_OF_CLASS); return 0; }
     if (OUT_OF_CLASS) { printf("%% SZS status GaveUp for %s\n%% reason %s\n", base, WHY); return 0; }

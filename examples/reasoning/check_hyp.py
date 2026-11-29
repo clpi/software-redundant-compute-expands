@@ -357,53 +357,73 @@ def tgt_def(cls, name, cl, tgt):
 def check_resolution(cls, steps):
     """steps are clauses: {"input": name} must be a variant of that problem clause; {"from": [i, j, k]}
     must be a variant of the binary resolvent of clause i's head with body literal k of clause j"""
+    err, _ = check_steps(cls, steps, {"def": {}})
+    if err:
+        print(err)
+        return 1
+    last = steps[-1]
+    if last["head"] is None and not last["body"]:
+        print("CHECKED")
+        return 0
+    print("REJECTED: the last clause is not empty")
+    return 1
+
+
+def check_steps(cls, steps, tgt, depth=0):
+    """check the steps in order; returns (None or the rejection, the established clauses by id)"""
     have = {}
-    tgt = {"def": {}}
     for n, st in enumerate(steps):
         cl = (from_json(st["head"]) if st["head"] is not None else None, [from_json(a) for a in st["body"]])
-        if "input" in st and st["input"].startswith("$tgt_"):
+        if "input" in st and st["input"].startswith("$lem_"):
+            # a lemma reused from an earlier problem: its own proof, from this problem's clauses, is
+            # carried in the step and replayed here; the lemma must be a variant of its last clause
+            sub = st.get("lemma_proof")
+            if not isinstance(sub, list) or not sub or depth > 0:
+                return f"REJECTED: step {n}: a lemma needs its proof", have
+            if any(str(x.get("input", "")).startswith(("$tgt_", "$lem_")) for x in sub):
+                return f"REJECTED: step {n}: a lemma proof may cite only problem clauses", have
+            e2, h2 = check_steps(cls, sub, {"def": {}}, depth + 1)
+            if e2:
+                return f"REJECTED: step {n}: lemma proof: {e2}", have
+            lc = sub[-1]
+            lcl = (from_json(lc["head"]) if lc["head"] is not None else None, [from_json(x) for x in lc["body"]])
+            if not clause_variant(cl, lcl):
+                return f"REJECTED: step {n}: the lemma is not what its proof proves", have
+        elif "input" in st and st["input"].startswith("$tgt_"):
             # goal naming: the K-th definition of the fresh constant $tgtcK by a ground term over
             # problem symbols and earlier names (acyclic, so a conservative extension)
             why = tgt_def(cls, st["input"], cl, tgt)
             if why:
-                print(f"REJECTED: step {n}: {why}")
-                return 1
+                return f"REJECTED: step {n}: {why}", have
         elif "input" in st:
             src = cls.get(st["input"])
             if src is not None and "unfold" in st:
                 src = unfold_clause(cls, src, st["unfold"])
             if src is None or not clause_variant(cl, src):
-                print(f"REJECTED: step {n}: not a variant of problem clause {st['input']}")
-                return 1
+                return f"REJECTED: step {n}: not a variant of problem clause {st['input']}", have
         elif st.get("rule") == "sup":
             f, i, slot = st["from"]
             d, path = st["dir"], st["path"]
             if f not in have or i not in have:
-                print(f"REJECTED: step {n}: a premise is not established earlier")
-                return 1
+                return f"REJECTED: step {n}: a premise is not established earlier", have
             (hf, bf), (hi, bi) = have[f], have[i]
             if hf is None or hf[0] != "=" or d not in (0, 1):
-                print(f"REJECTED: step {n}: the first premise has no equation head")
-                return 1
+                return f"REJECTED: step {n}: the first premise has no equation head", have
             lhs, rhs = hf[1 + d], hf[2 - d]
             target = hi if slot == -1 else (bi[slot] if 0 <= slot < len(bi) else None)
             if target is None or not path:
-                print(f"REJECTED: step {n}: no such literal or position")
-                return 1
+                return f"REJECTED: step {n}: no such literal or position", have
             try:
                 sub = target
                 for q in path:
                     sub = sub[1 + q]
             except (IndexError, TypeError):
-                print(f"REJECTED: step {n}: no such position")
-                return 1
+                return f"REJECTED: step {n}: no such position", have
             if sub[0] == "?":
-                print(f"REJECTED: step {n}: superposition into a variable")
-                return 1
+                return f"REJECTED: step {n}: superposition into a variable", have
             s = unify(rename(lhs, "f"), rename(sub, "i"), {})
             if s is None:
-                print(f"REJECTED: step {n}: the equation side and the subterm do not unify")
-                return 1
+                return f"REJECTED: step {n}: the equation side and the subterm do not unify", have
 
             def put(t, p, x):
                 if not p:
@@ -425,34 +445,27 @@ def check_resolution(cls, steps):
                 head = rall(head) if head is not None else None
                 body = [rall(a) for a in body]
             if not clause_variant(cl, (head, body)):
-                print(f"REJECTED: step {n}: not a variant of the superposition")
-                return 1
+                return f"REJECTED: step {n}: not a variant of the superposition", have
         elif st.get("rule") == "eqres":
             c, k = st["from"]
             if c not in have:
-                print(f"REJECTED: step {n}: a premise is not established earlier")
-                return 1
+                return f"REJECTED: step {n}: a premise is not established earlier", have
             hc, bc = have[c]
             if not 0 <= k < len(bc) or bc[k][0] != "=":
-                print(f"REJECTED: step {n}: no negative equation there")
-                return 1
+                return f"REJECTED: step {n}: no negative equation there", have
             s = unify(bc[k][1], bc[k][2], {})
             if s is None:
-                print(f"REJECTED: step {n}: the sides do not unify")
-                return 1
+                return f"REJECTED: step {n}: the sides do not unify", have
             res = (subst(hc, s) if hc is not None else None, [subst(a, s) for q, a in enumerate(bc) if q != k])
             if not clause_variant(cl, res):
-                print(f"REJECTED: step {n}: not a variant of the equality resolvent")
-                return 1
+                return f"REJECTED: step {n}: not a variant of the equality resolvent", have
         else:
             i, j, k = st["from"]
             if i not in have or j not in have:
-                print(f"REJECTED: step {n}: a premise is not established earlier")
-                return 1
+                return f"REJECTED: step {n}: a premise is not established earlier", have
             (hi, bi), (hj, bj) = have[i], have[j]
             if hi is None or not 0 <= k < len(bj):
-                print(f"REJECTED: step {n}: no such head or body literal")
-                return 1
+                return f"REJECTED: step {n}: no such head or body literal", have
             good = False
             # an equation head may be read either way round (l = r gives r = l)
             for h in [hi] + ([("=", hi[2], hi[1])] if hi[0] == "=" else []):
@@ -465,15 +478,9 @@ def check_resolution(cls, steps):
                     good = True
                     break
             if not good:
-                print(f"REJECTED: step {n}: not a variant of the resolvent of the head and the body literal")
-                return 1
+                return f"REJECTED: step {n}: not a variant of the resolvent of the head and the body literal", have
         have[st["id"]] = cl
-    last = steps[-1]
-    if last["head"] is None and not last["body"]:
-        print("CHECKED")
-        return 0
-    print("REJECTED: the last clause is not empty")
-    return 1
+    return None, have
 
 
 def main():
