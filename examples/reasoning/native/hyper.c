@@ -1256,9 +1256,9 @@ static void put_unfold(FILE *f) {
     if (!NDEF) return;
     fputs(",\"unfold\":[", f); for (int i = 0; i < NDEF; i++) { if (i) fputc(',', f); fputc('[', f); put_str(f, SY[DEFNAME[i]].name); fprintf(f, ",%d]", DEFDIR[i]); } fputc(']', f);
 }
-static void tgt_on(void); static void tgt_off(void); static void lem_on(void); static void lem_off(void);
+static void tgt_on(void); static void tgt_off(void); static int ep_on(void); static void ep_off(void); static int EPM; static void lem_on(void); static void lem_off(void);
 static int attempt(double limit, int ratio, const char *base, const char *pj, int loud) {
-    lem_on(); tgt_on(); int st = attempt_inner(limit, ratio, base, pj, loud); int eq = HAS_EQ; tgt_off(); lem_off();
+    lem_on(); tgt_on(); int ep = ep_on(); int st = attempt_inner(limit, ratio, base, pj, loud); int eq = HAS_EQ || ep; ep_off(); tgt_off(); lem_off();
     if (st < 0 && eq) { if (loud) printf("%% SZS status GaveUp for %s\n%% reason saturated without a refutation, which proves nothing with equality\n", base); return 0; }
     return st;
 }
@@ -1420,6 +1420,65 @@ static void tgt_on(void) {
     for (int i = 0; i < NTG; i++) { add_rule(TGH[i], 0, NULL, 0, TGN[i], NR, 0); R[NR - 1].conj = 1; }
 }
 static void tgt_off(void) { if (TG_NR0 < 0) return; NR = TG_NR0; HAS_EQ = TG_EQ0; TG_NR0 = -1; }
+/* ---------------- equality as an ordinary predicate (--ep N), after Vampire's equality proxy.
+   Every equation becomes an atom of a second symbol that prints as "=" and has no equality
+   reasoning attached; the attempt then adds reflexivity, symmetry and transitivity (N >= 1),
+   congruence for each function symbol and argument (N >= 2) and for each predicate (N >= 3) as
+   input clauses named $ep_K, and runs plain resolution. Each such clause is valid in first-order
+   logic with equality, so a refutation is sound, and the checker verifies the shape of each one;
+   without the congruences the search is incomplete, so a saturated search proves nothing. */
+static int EQP = -1, EP_NR0 = -1, EP_EQ0, *EP_OLD, EP_NOLD, EP_K;
+static int ep_conv(int t) {
+    if (ISVAR(t) || T[t].f != EQ) return t;
+    int a[2] = { ARG(t, 0), ARG(t, 1) }; return mk(EQP, 2, a);
+}
+static void ep_rule(int head, int nb, const int *body, int nv) {   /* a name no problem clause has */
+    char nm[32]; int s, clash;
+    do { snprintf(nm, sizeof nm, "$ep_%d", EP_K++); s = sym_of(nm, -1); clash = 0; for (int r = 0; r < EP_NR0 && !clash; r++) clash = R[r].name == s; } while (clash);
+    add_rule(head, nb, body, nv, s, NR, 0);
+}
+static void ep_cong(int f, int n, int pred) {   /* f(X0..Xn-1) with Xi replaced by Y=Xn */
+    int a[64], b[64];
+    for (int i = 0; i < n && n <= 64; i++) {
+        for (int j = 0; j < n; j++) a[j] = b[j] = mkvar(j); b[i] = mkvar(n);
+        int l = mk(f, n, a), r = mk(f, n, b), e[2] = { mkvar(i), mkvar(n) }, eq = mk(EQP, 2, e);
+        if (pred) { int body[2] = { l, eq }; ep_rule(r, 2, body, n + 1); }
+        else { int h[2] = { l, r }; ep_rule(mk(EQP, 2, h), 1, &eq, n + 1); }
+    }
+}
+static void ep_syms(int t, char *fn) { if (ISVAR(t)) return; if (T[t].n) fn[T[t].f] = 1; for (int i = 0; i < T[t].n; i++) ep_syms(ARG(t, i), fn); }
+static int ep_on(void) {
+    if (!EPM || !HAS_EQ || !RES) return 0;   /* its proofs are resolution proofs */
+    if (EQP < 0) {   /* a symbol named "=" kept out of the name table, so lookups still give EQ */
+        if (NSY == CSY) { CSY = CSY ? CSY * 2 : 256; SY = xrealloc(SY, CSY * sizeof(sym)); }
+        SY[NSY].name = strdup("="); SY[NSY].arity = 2; EQP = NSY++;
+    }
+    EP_NR0 = NR; EP_EQ0 = HAS_EQ; EP_K = 0;
+    int tot = 0; for (int r = 0; r < NR; r++) tot += 1 + R[r].nb;
+    EP_OLD = xrealloc(EP_OLD, (tot + 1) * sizeof(int)); EP_NOLD = 0;
+    char *fn = calloc(NSY + 1, 1), *pr = calloc(NSY + 1, 1);
+    for (int r = 0; r < NR; r++) {
+        EP_OLD[EP_NOLD++] = R[r].head; if (R[r].head >= 0) { R[r].head = ep_conv(R[r].head); }
+        for (int i = 0; i < R[r].nb; i++) { EP_OLD[EP_NOLD++] = R[r].body[i]; R[r].body[i] = ep_conv(R[r].body[i]); }
+        int at[65], na = 0; if (R[r].head >= 0) at[na++] = R[r].head; for (int i = 0; i < R[r].nb && na < 65; i++) at[na++] = R[r].body[i];
+        for (int k = 0; k < na; k++) { int t = at[k]; if (T[t].f != EQP) pr[T[t].f] = 1; for (int i = 0; i < T[t].n; i++) ep_syms(ARG(t, i), fn); }
+    }
+    int nsy = NSY;
+    { int x[2] = { mkvar(0), mkvar(0) }; ep_rule(mk(EQP, 2, x), 0, NULL, 1); }
+    { int x[2] = { mkvar(0), mkvar(1) }, y[2] = { mkvar(1), mkvar(0) }; int b = mk(EQP, 2, x); ep_rule(mk(EQP, 2, y), 1, &b, 2); }
+    { int x[2] = { mkvar(0), mkvar(1) }, y[2] = { mkvar(1), mkvar(2) }, z[2] = { mkvar(0), mkvar(2) }; int b[2] = { mk(EQP, 2, x), mk(EQP, 2, y) }; ep_rule(mk(EQP, 2, z), 2, b, 3); }
+    for (int f = 0; f < nsy; f++) {
+        if (EPM >= 2 && fn[f] && f != EQ && f != EQP) ep_cong(f, sym_arity(f), 0);
+        if (EPM >= 3 && pr[f] && f != EQ && f != EQP && sym_arity(f) > 0) ep_cong(f, sym_arity(f), 1);
+    }
+    free(fn); free(pr);
+    HAS_EQ = 0; return 1;
+}
+static void ep_off(void) {
+    if (EP_NR0 < 0) return; NR = EP_NR0; int k = 0;
+    for (int r = 0; r < NR; r++) { R[r].head = EP_OLD[k++]; for (int i = 0; i < R[r].nb; i++) R[r].body[i] = EP_OLD[k++]; }
+    HAS_EQ = EP_EQ0; EP_NR0 = -1;
+}
 static int attempt_inner(double limit, int ratio, const char *base, const char *pj, int loud) {
     DEADLINE = now_s() + limit;
     if (MAGIC) magic_transform();
@@ -1432,7 +1491,7 @@ static int attempt_inner(double limit, int ratio, const char *base, const char *
             long ps = res_proof(o); if (o) fclose(o);
             printf("%% engine res\n%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld\n", secs, GIVEN, KEPTN, GENERATED, ps);
             if (getenv("HYPER_STATS")) { long act = 0, actnu = 0; for (int i = 0; i < NC; i++) if (C[i].st == 1) { act++; actnu += C[i].nb > 0; } printf("%% stats sup %ld eqres %ld other %ld active %ld active_nonunit %ld fwdsub %ld bwdsub %ld\n", NSUPC, NEQRC, GENERATED - NSUPC - NEQRC, act, actnu, SUBS_FWD, SUBS_BWD); }
-        } else if (loud && st < 0 && !HAS_EQ) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
+        } else if (loud && st < 0 && !HAS_EQ && EP_NR0 < 0) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
         else if (loud && st == 0) printf("%% SZS status Timeout for %s\n%% secs %.4f given %ld kept %ld generated %ld\n", base, secs, GIVEN, KEPTN, GENERATED);
         return st;
     }
@@ -1458,7 +1517,7 @@ static int attempt_inner(double limit, int ratio, const char *base, const char *
         printf("%% engine hyper\n%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld\n", secs, GIVEN, KEPTN, GENERATED, ps);
         return 1;
     }
-    if (loud && sat && !HAS_EQ) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
+    if (loud && sat && !HAS_EQ && EP_NR0 < 0) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
     else if (loud && !sat) printf("%% SZS status Timeout for %s\n%% secs %.4f given %ld kept %ld generated %ld\n", base, secs, GIVEN, KEPTN, GENERATED);
     return sat ? -1 : 0;
 }
@@ -1488,7 +1547,7 @@ static const config SCHED[] = {   /* Horn without equality; fitted on the traini
     { "--single", 5.0 },
     { "--res --wt 2,1,1,3 --sel 4 --cycle gwwa", 5.0 },
 };
-static const config SCHED_EQ[] = {   /* Horn with equality after unfolding; fitted on the training half of the 288 (bench/sched-eq-v5) */
+static const config SCHED_EQ[] = {   /* Horn with equality after unfolding; fitted on the training half of the 288 (bench/sched-eq-v6) */
     { "--res --sel 8 --kw 1 --prec 1 --tgt 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r1,1,2,1.5,2", 0.05 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --prec 1 --kw 1", 0.05 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 8", 0.1 },
@@ -1501,6 +1560,7 @@ static const config SCHED_EQ[] = {   /* Horn with equality after unfolding; fitt
     { "--res --sel 8 --kw 1 --prec 1 --tgt 1 --eh 1s.5,100,100,1.5,1.5,1/4c.1,100,100,1.5,1.5,1.5/1f/1n.5,100,100,1.5,1.5,1/4r1,1,2,1.5,2", 0.5 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 8 --tgt 1", 1.0 },
     { "--single", 0.5 },
+    { "--res --ep 1 --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1", 0.5 },
     { "--res --wt 2,1,1,0 --gw 1 --cycle gwa --sos 1 --sel 8", 2.0 },
 };
 static const config SCHED_UF[] = {   /* Horn whose equality unfolding removed; fitted on the training half of those (bench/sched-uf-v4) */
@@ -1524,7 +1584,7 @@ static const config *SCH = SCHED; static int NSCH = sizeof SCHED / sizeof SCHED[
 static void apply_args(const char *a) {   /* a setting is a string of the command-line options */
     char buf[512]; snprintf(buf, sizeof buf, "%s", a); char *tok[32]; int n = 0;
     for (char *t = strtok(buf, " "); t && n < 32; t = strtok(NULL, " ")) tok[n++] = t;
-    MAGIC = RES = 0; MAXW = 0; FW = 2; VW = 1; HM = 1.0; LP = 0; SELMODE = 0; GW = 0; PREC = 0; KWON = 0; W2ON = 0; SOSM = 0; SATC = 0; SIMM = 0; EW1 = EW2 = 0; GTW = 0; TGTM = 0; NEHQ = 0; ORW = ORW0; LEMK = 0; HINTW = 0;
+    MAGIC = RES = 0; MAXW = 0; FW = 2; VW = 1; HM = 1.0; LP = 0; SELMODE = 0; GW = 0; PREC = 0; KWON = 0; W2ON = 0; SOSM = 0; SATC = 0; SIMM = 0; EW1 = EW2 = 0; GTW = 0; TGTM = 0; NEHQ = 0; ORW = ORW0; LEMK = 0; HINTW = 0; EPM = 0;
     for (int i = 0; i < n; i++) {
         if (!strcmp(tok[i], "--magic")) MAGIC = 1;
         else if (!strcmp(tok[i], "--res")) RES = 1;
@@ -1544,6 +1604,7 @@ static void apply_args(const char *a) {   /* a setting is a string of the comman
         else if (!strcmp(tok[i], "--orw") && i + 1 < n) ORW = ORW0 && atoi(tok[++i]);
         else if (!strcmp(tok[i], "--eh") && i + 1 < n) eh_parse(tok[++i]);
         else if (!strcmp(tok[i], "--tgt") && i + 1 < n) TGTM = atoi(tok[++i]);
+        else if (!strcmp(tok[i], "--ep") && i + 1 < n) EPM = atoi(tok[++i]);
         else if (!strcmp(tok[i], "--gt") && i + 1 < n) GTW = atoi(tok[++i]);
         else if (!strcmp(tok[i], "--ew") && i + 1 < n) { EW1 = 1; sscanf(tok[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP1, EP1 + 1, EP1 + 2, EP1 + 3, EP1 + 4, EP1 + 5); }
         else if (!strcmp(tok[i], "--ew2") && i + 1 < n) { EW2 = 1; W2ON = 1; sscanf(tok[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP2, EP2 + 1, EP2 + 2, EP2 + 3, EP2 + 4, EP2 + 5); }
@@ -1606,6 +1667,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--orw") && i + 1 < argc) ORW = ORW0 && atoi(argv[++i]);
         else if (!strcmp(argv[i], "--eh") && i + 1 < argc) eh_parse(argv[++i]);
         else if (!strcmp(argv[i], "--tgt") && i + 1 < argc) TGTM = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--ep") && i + 1 < argc) EPM = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--gt") && i + 1 < argc) GTW = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--ew") && i + 1 < argc) { EW1 = 1; sscanf(argv[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP1, EP1 + 1, EP1 + 2, EP1 + 3, EP1 + 4, EP1 + 5); }
         else if (!strcmp(argv[i], "--ew2") && i + 1 < argc) { EW2 = 1; W2ON = 1; sscanf(argv[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP2, EP2 + 1, EP2 + 2, EP2 + 3, EP2 + 4, EP2 + 5); }

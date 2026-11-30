@@ -354,6 +354,39 @@ def tgt_def(cls, name, cl, tgt):
     return None
 
 
+def ep_axiom(cl):
+    """an input clause $ep_K of the equality-as-predicate mode (--ep) must be one of these clauses,
+    each valid in first-order logic with equality: reflexivity X=X, symmetry Y=X <- X=Y,
+    transitivity X=Z <- X=Y, Y=Z, function congruence f(..X..)=f(..Y..) <- X=Y, and predicate
+    congruence p(..Y..) <- p(..X..), X=Y, where the other arguments are distinct variables"""
+    h, b = cl
+    isv = lambda t: t[0] == "?"
+    if h is None or (h[0] == "=" and len(h) != 3) or any(a[0] == "=" and len(a) != 3 for a in b):
+        return "not an equality axiom"
+    if h[0] == "=" and isv(h[1]) and h[1] == h[2] and not b:
+        return None
+    if h[0] == "=" and len(b) == 1 and b[0][0] == "=" and all(isv(x) for x in (h[1], h[2], b[0][1], b[0][2])):
+        if h[1] == b[0][2] and h[2] == b[0][1] and h[1] != h[2]:
+            return None
+    if h[0] == "=" and len(b) == 2 and all(x[0] == "=" for x in b):
+        x, y, z = b[0][1], b[0][2], b[1][2]
+        if all(isv(v) for v in (x, y, z)) and len({x, y, z}) == 3 and b[1][1] == y and h[1] == x and h[2] == z:
+            return None
+
+    def cong(l, r, e):   # l and r differ in exactly one argument: e's left side in l, right side in r
+        if l[0] != r[0] or len(l) != len(r) or l[0] == "?" or len(l) < 2:
+            return False
+        if not all(isv(a) for a in l[1:] + r[1:]) or len(set(l[1:])) != len(l) - 1:
+            return False
+        diff = [i for i in range(1, len(l)) if l[i] != r[i]]
+        return len(diff) == 1 and l[diff[0]] == e[1] and r[diff[0]] == e[2] and e[2] not in l[1:] and e[1] != e[2]
+    if h[0] == "=" and len(b) == 1 and b[0][0] == "=" and cong(h[1], h[2], b[0]):
+        return None
+    if h[0] != "=" and len(b) == 2 and b[1][0] == "=" and cong(b[0], h, b[1]):
+        return None
+    return "not an equality axiom"
+
+
 def check_resolution(cls, steps):
     """steps are clauses: {"input": name} must be a variant of that problem clause; {"from": [i, j, k]}
     must be a variant of the binary resolvent of clause i's head with body literal k of clause j"""
@@ -380,7 +413,7 @@ def check_steps(cls, steps, tgt, depth=0):
             sub = st.get("lemma_proof")
             if not isinstance(sub, list) or not sub or depth > 0:
                 return f"REJECTED: step {n}: a lemma needs its proof", have
-            if any(str(x.get("input", "")).startswith(("$tgt_", "$lem_")) for x in sub):
+            if any(str(x.get("input", "")).startswith(("$tgt_", "$lem_", "$ep_")) for x in sub):
                 return f"REJECTED: step {n}: a lemma proof may cite only problem clauses", have
             e2, h2 = check_steps(cls, sub, {"def": {}}, depth + 1)
             if e2:
@@ -389,6 +422,10 @@ def check_steps(cls, steps, tgt, depth=0):
             lcl = (from_json(lc["head"]) if lc["head"] is not None else None, [from_json(x) for x in lc["body"]])
             if not clause_variant(cl, lcl):
                 return f"REJECTED: step {n}: the lemma is not what its proof proves", have
+        elif "input" in st and st["input"].startswith("$ep_") and st["input"] not in cls:
+            why = ep_axiom(cl)
+            if why:
+                return f"REJECTED: step {n}: {why}", have
         elif "input" in st and st["input"].startswith("$tgt_") and st["input"] not in cls:
             # goal naming: the K-th definition of the fresh constant $tgtcK by a ground term over
             # problem symbols and earlier names (acyclic, so a conservative extension)
