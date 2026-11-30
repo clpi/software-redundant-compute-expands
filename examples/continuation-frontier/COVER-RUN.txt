@@ -1,0 +1,4 @@
+CPython 3.12.14 : [('b8e765d6e27ca19936f2394d5e0f92a81eed5eda7774c67774db11f069458a99', 9984, 768), ('a9616c3ddd37face92721ea6c6736d4f049b2ba63d2b0f8918e7d263cb0494e9', 9728, 768), ('3e06e9cc294035ee70aea2670ac5f9b90cdfa71db9712046370c636ebcb7c651', 9984, 768)]
+2304 independent VM trace/return matches; exact threshold (0, 0, 1) for (executed opcodes incl. initial RESUME, conditional branches, arithmetic ops)
+same-exit certificates pass; three axis-specific tighter budgets refuted; omitted/or swapped refusal and stale source controls refuse
+malformed evidence and zero-cycle controls pass

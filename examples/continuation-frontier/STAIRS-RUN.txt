@@ -1,0 +1,18 @@
+{"eager": [10, 10], "joint": [4, 4], "result": "standing controls", "thresholds": [[-5, -1], [-3, -2], [-1, -5]]}
+{"ordered_compositions": 1080, "output_points": 19084, "result": "exact independent oracles", "signed_contexts": 7200}
+{"compositions_cold": 195840, "compositions_incremental": 6144, "edits": 128, "median_ms_cold": 737.754567, "median_ms_incremental": 29.76419, "result": "matched cost-only incremental", "stages": 256}
+650 A/B cuts; 14300 exact signed decisions; 11790 failed-budget witnesses; 2488 full positive witnesses; 649 immutable historical roots
+dense matched: 84 exact output points, 17064 events vs 574486 pairs; seven runs Python: sweep 5.809 ms, Cartesian 306.517 ms
+full positive emission separately: 128 obligations, 0.088 ms median
+64 single-obligation changes, same sweep math: persist 14.786 ms vs cold 346.199 ms (seven runs; historical materialization excluded)
+independent binary-rank/range enumeration: 512 abstract cuts; six price vectors per cut
+CRC-64/XZ physical layouts: 96; local pread plan receipts: 115 transferred bytes: 6129
+real-file pre-pruning regression: additive only (3 calls, 24 bytes); exact [(1, 32), (3, 24)]
+placement-only control: [(1, 24)]
+Greedy hole-threshold sweep + identical hard span cap: 600 cuts; worse or incomplete at 324 cuts; 592 missed exact points; first ([(5, 10, 0), (14, 24, 1), (28, 33, 2)], 33, [(1, 28), (2, 24), (3, 20)], [(1, 28), (3, 20)])
+8 bodies; full DP 0.021 ms; linear weighted 0.0071 ms; greedy all thresholds 0.0149 ms; score exact/greedy 365 365
+32 bodies; full DP 0.2199 ms; linear weighted 0.0259 ms; greedy all thresholds 0.0539 ms; score exact/greedy 1435 1442
+128 bodies; full DP 3.2698 ms; linear weighted 0.0922 ms; greedy all thresholds 0.1803 ms; score exact/greedy 5438 5464
+512 bodies; full DP 63.3628 ms; linear weighted 0.4081 ms; greedy all thresholds 0.7588 ms; score exact/greedy 21059 21223
+ordered append: 1600 finite prefix values and retained predecessor paths
+1024 growing prefixes, identical scalar costs, five-run medians: 0.9189 ms append vs 439.6318 ms cold; no I/O or path materialization
