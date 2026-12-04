@@ -344,7 +344,7 @@ def replay(prob, root, out_text, hyper, step_limit, deadline=None):
                 continue
             lim = step_limit
             if deadline is not None:
-                lim = min(lim, deadline - time.time())
+                lim = deadline - time.time()   # a hard step may use all the time left
                 if lim < 0.05:
                     raise Bad("out of time")
             proof.append(ext_step(sid, cl, frm, clean, hyper, lim))
@@ -370,7 +370,7 @@ def ext_step(sid, cl, frm, clean, hyper, step_limit):
         open(pp, "w").write("\n".join(lines) + "\n")
         # most steps are one inference: the plain engine finds them at once; the full schedule is the fallback
         t0, ok = time.time(), False
-        for extra, lim in ((["--single"], min(0.2, step_limit)), ([], None)):
+        for extra, lim in ((["--single"], min(0.2, step_limit)), (["--single", "--res"], min(0.5, step_limit)), ([], None)):
             lim = step_limit - (time.time() - t0) if lim is None else lim
             if lim < 0.02:
                 break
@@ -528,10 +528,21 @@ class Avatar:
             raise Bad(f"clause {e} is not available in this case")
         h, b = x["cl"]
         st = {"id": e, "head": to_json(h) if h is not None else None, "body": [to_json(a) for a in b]}
-        if e in lv["ctx"]:
-            st["input"] = lv["ctx"][e]
+        if e in lv["ctx"]:   # passed in from the enclosing case, as that case wrote it
+            st["input"], c = lv["ctx"][e]
+            st.update(head=to_json(c[0]) if c[0] is not None else None, body=[to_json(a) for a in c[1]])
+            lv["steps"].append(st)
+            lv["ids"][e] = e
+            lv["cl"][e] = c
+            return e
         elif x["rule"] == "avatar_component_clause" and lv["new"] is not None and self.comp.get(lv["new"]) == e:
             st["input"] = "xd"
+            h, b = lv["xd"]   # the part as the split clause writes it
+            st.update(head=to_json(h) if h is not None else None, body=[to_json(a) for a in b])
+            lv["steps"].append(st)
+            lv["ids"][e] = e
+            lv["cl"][e] = lv["xd"]
+            return e
         elif x["input"] is not None:
             if lv["top"] and x["input"] in self.cls and clause_variant(x["cl"], self.cls[x["input"]]):
                 st["input"] = x["input"]
@@ -556,7 +567,7 @@ class Avatar:
             if key not in self.cache:
                 lim = self.step_limit
                 if self.deadline is not None:
-                    lim = min(lim, self.deadline - time.time())
+                    lim = self.deadline - time.time()
                     if lim < 0.05:
                         raise Bad("out of time")
                 clean = {f: lv["cl"][f] for f in frm}
@@ -567,11 +578,11 @@ class Avatar:
         lv["cl"][e] = x["cl"]
         return e
 
-    def build(self, T, ctx, new, top=False):
+    def build(self, T, ctx, new, top=False, xd=None):
         self.nodes += 1
         if self.nodes > 4000:
             raise Bad("too many cases")
-        lv = {"T": set(T), "ctx": ctx, "new": new, "top": top, "ids": {}, "cl": {}, "steps": []}
+        lv = {"T": set(T), "ctx": ctx, "new": new, "top": top, "ids": {}, "cl": {}, "steps": [], "xd": xd}
         if new is not None:
             self.emit(lv, self.comp[new])
         for e in ctx:
@@ -643,9 +654,11 @@ class Avatar:
                     pass
         frm = [s["id"] for s in lv["steps"]]
         pos = {i: k for k, i in enumerate(frm)}
-        ctx2 = {e: f"xp{pos[i]}" for e, i in lv["ids"].items() if i in pos}
+        ctx2 = {e: (f"xp{pos[i]}", lv["cl"][i]) for e, i in lv["ids"].items() if i in pos}
         parts = self.partition(lv["cl"][src], [self.ent[self.comp[a]]["cl"] for a in sp["comps"]])
-        subs = [self.build(T | {a}, ctx2, a) for a in sp["comps"]]
+        S = lv["cl"][src]
+        lits = ([(False, S[0])] if S[0] is not None else []) + [(True, x) for x in S[1]]
+        subs = [self.build(T | {a}, ctx2, a, xd=sub_clause(lits, part)) for a, part in zip(sp["comps"], parts)]
         lv["steps"].append({"id": "split", "head": None, "body": [], "rule": "split", "from": frm,
                             "split": frm.index(src), "parts": parts, "subs": subs})
         return lv["steps"]
@@ -684,13 +697,13 @@ class Avatar:
             best = None
             # a component is a union of connected groups; try single groups, then the rest together
             for k, (idx, _) in enumerate(groups):
-                if k not in used and clause_variant(sub_clause(lits, idx), d):
+                if k not in used and sym_variant(sub_clause(lits, idx), d):
                     best = [k]
                     break
             if best is None:
                 rest = [k for k in range(len(groups)) if k not in used]
                 idx = sorted(i for k in rest for i in groups[k][0])
-                if rest and clause_variant(sub_clause(lits, idx), d):
+                if rest and sym_variant(sub_clause(lits, idx), d):
                     best = rest
             if best is None:
                 raise Bad("a component is not part of its split clause")
@@ -699,6 +712,20 @@ class Avatar:
         if len(used) != len(groups):
             raise Bad("the components do not cover the split clause")
         return parts
+
+
+def sym_variant(c, d):
+    """variants, an equation read either way round"""
+    h, b = c
+    eqs = ([-1] if h is not None and h[0] == "=" else []) + [i for i, a in enumerate(b) if a[0] == "="]
+    for m in range(1 << min(len(eqs), 6)):
+        def flip(a, k):
+            return ("=", a[2], a[1]) if (m >> k) & 1 else a
+        hh = flip(h, eqs.index(-1)) if -1 in eqs else h
+        bb = [flip(a, eqs.index(i)) if i in eqs else a for i, a in enumerate(b)]
+        if clause_variant((hh, bb), d):
+            return True
+    return False
 
 
 def sub_clause(lits, idx):
