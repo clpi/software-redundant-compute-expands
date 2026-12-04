@@ -14,6 +14,7 @@ import concurrent.futures
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -81,7 +82,7 @@ def drop_groups(toks):
     keep, stack = [True] * len(toks), []
     for k, t in enumerate(toks):
         if t == "(":
-            arg = k > 0 and re.match(r"\$?[A-Za-z0-9_]+$", toks[k - 1]) is not None
+            arg = k > 0 and re.match(r"\$?[A-Za-z0-9_]+$|'[^']*'$|\"[^\"]*\"$", toks[k - 1]) is not None
             stack.append((k, arg))
         elif t == ")" and stack:
             j, arg = stack.pop()
@@ -383,7 +384,12 @@ def ext_step(sid, cl, frm, clean, hyper, step_limit):
     vs = set()
     for t in ([h] if h is not None else []) + list(b):
         vs |= {x[1] for x in walk_vars(t)}
-    sk = {v: f"$sk{k}" for k, v in enumerate(sorted(vs))}
+    taken = set()
+    for c in [cl] + [clean[f] for f in frm]:
+        for t in ([c[0]] if c[0] is not None else []) + list(c[1]):
+            symbols(t, taken)
+    names = (f"$sk{k}" for k in range(1 << 30) if f"$sk{k}" not in taken)
+    sk = {v: next(names) for v in sorted(vs)}
     lines = [f"cnf(xp{k},axiom, {tptp_clause(*clean[f])})." for k, f in enumerate(frm)]
     lines += [f"cnf(xnb{i},axiom, {tptp_term(a, sk)})." for i, a in enumerate(b)]
     if h is not None:
@@ -393,16 +399,13 @@ def ext_step(sid, cl, frm, clean, hyper, step_limit):
         open(pp, "w").write("\n".join(lines) + "\n")
         # most steps are one inference: the plain engine finds them at once; the full schedule is the fallback
         t0, ok = time.time(), False
-        for extra, lim in ((["--single"], min(0.2, step_limit)), (["--single", "--res"], min(0.5, step_limit)), ([], None)):
-            lim = step_limit - (time.time() - t0) if lim is None else lim
+        for extra, cap in ((["--single"], 0.2), (["--single", "--res"], 0.5), ([], None)):
+            rest = step_limit - (time.time() - t0)
+            lim = rest if cap is None else min(cap, rest)
             if lim < 0.02:
                 break
-            try:
-                r = subprocess.run([hyper, pp, "--root", d, "--limit", f"{lim:.2f}", "--proof-json", pj] + extra,
-                                   capture_output=True, text=True, timeout=lim + 5, env=CLEAN_ENV)
-            except subprocess.TimeoutExpired:
-                continue
-            if "status Unsatisfiable" in r.stdout and os.path.exists(pj):
+            out = run_bounded([hyper, pp, "--root", d, "--limit", f"{lim:.2f}", "--proof-json", pj] + extra, lim + 1)
+            if out is not None and "status Unsatisfiable" in out and os.path.exists(pj):
                 ok = True
                 break
         if not ok:
@@ -410,6 +413,22 @@ def ext_step(sid, cl, frm, clean, hyper, step_limit):
         sub = json.load(open(pj))
     return {"id": sid, "head": to_json(h) if h is not None else None, "body": [to_json(a) for a in b],
             "rule": "ext", "from": frm, "sk": {str(v): c for v, c in sk.items()}, "sub": sub}
+
+
+def run_bounded(cmd, wall):
+    """stdout of cmd, or None if it ran past wall seconds (then it and anything it forked are killed)"""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=CLEAN_ENV,
+                         start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=wall)
+        return out
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        p.communicate()
+        return None
 
 
 def walk_vars(t):
@@ -586,7 +605,7 @@ class Avatar:
             if same is not None:
                 lv["ids"][e] = same
                 return same
-            key = (e, tuple(frm))
+            key = (e, tuple((f, lv["cl"][f][0], tuple(lv["cl"][f][1])) for f in frm))   # the same ids can stand for differently written clauses
             if key not in self.cache:
                 lim = self.step_limit
                 if self.deadline is not None:

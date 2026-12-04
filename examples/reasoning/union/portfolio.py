@@ -88,9 +88,11 @@ def kill_tree(root):
 
 
 def count(steps, rule):
-    """steps with this rule, at any depth"""
+    """steps with this rule, at any depth (a step that is not an object, as in forward proofs, is a leaf)"""
     n = 0
     for st in steps:
+        if not isinstance(st, dict):
+            continue
         n += st.get("rule") == rule
         for sub in ([st["sub"]] if "sub" in st else []) + st.get("subs", []):
             n += count(sub, rule)
@@ -99,7 +101,8 @@ def count(steps, rule):
 
 def size(steps):
     """all steps, at any depth"""
-    return sum(1 + sum(size(sub) for sub in ([st["sub"]] if "sub" in st else []) + st.get("subs", [])) for st in steps)
+    return sum(1 + (sum(size(sub) for sub in ([st["sub"]] if "sub" in st else []) + st.get("subs", []))
+                    if isinstance(st, dict) else 0) for st in steps)
 
 
 def szs(out):
@@ -185,6 +188,16 @@ def main():
         procs[name] = p
         threading.Thread(target=reap, args=(name, p), daemon=True).start()
     threading.Thread(target=sample, daemon=True).start()
+
+    def cutoff():
+        """every solver stops at the solving limit in wall time (E's own limit counts CPU time)"""
+        while not stop.wait(0.05):
+            if time.time() >= deadline + 0.5:
+                for q in list(procs.values()):
+                    if q.poll() is None:
+                        kill_tree(q.pid)
+                return
+    threading.Thread(target=cutoff, daemon=True).start()
     rec = {"problem": prob, "limit": limit, "solvers": solvers, "status": "Timeout", "winner": None,
            "found": {}, "rejected": {}}
     def verify(name, out):

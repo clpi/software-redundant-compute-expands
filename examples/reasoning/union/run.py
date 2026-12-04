@@ -1,6 +1,6 @@
 """Run portfolio.py on every problem of a list, one problem at a time (each uses three cores).
 
-usage: run.py PROBLEM_LIST ROOT OUT.jsonl [--limit S] [portfolio options]
+usage: run.py PROBLEM_LIST ROOT OUT.jsonl [--limit S] [--proof-dir DIR] [portfolio options]
 Appends one JSON line per problem and skips problems already in OUT, so it can be resumed.
 """
 import json
@@ -14,6 +14,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def main():
     lst, root, out = sys.argv[1:4]
     rest = sys.argv[4:]
+    if "--proof-json" in rest:
+        sys.exit("run.py: use --proof-dir DIR (one proof file per problem), not --proof-json")
+    pdir = None
+    if "--proof-dir" in rest:
+        k = rest.index("--proof-dir")
+        pdir = rest[k + 1]
+        rest = rest[:k] + rest[k + 2:]
+        os.makedirs(pdir, exist_ok=True)
     done = set()
     if os.path.exists(out):
         for line in open(out):
@@ -28,7 +36,10 @@ def main():
         for k, p in enumerate(probs):
             if p in done:
                 continue
-            r = subprocess.run([sys.executable, os.path.join(HERE, "portfolio.py"), os.path.join(root, p), root] + rest,
+            extra = []
+            if pdir:
+                extra = ["--proof-json", os.path.join(pdir, p.replace("/", "__") + ".json")]
+            r = subprocess.run([sys.executable, os.path.join(HERE, "portfolio.py"), os.path.join(root, p), root] + rest + extra,
                                capture_output=True, text=True)
             try:
                 rec = json.loads(r.stdout.strip().splitlines()[-1])
