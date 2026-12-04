@@ -1526,7 +1526,14 @@ static int sine_on(void) {
 static void sine_off(void) { free(SINEOFF); SINEOFF = NULL; }
 static int attempt_inner(double limit, int ratio, const char *base, const char *pj, int loud) {
     DEADLINE = now_s() + limit;
-    if (MAGIC) magic_transform();
+    if (MAGIC) {
+        magic_transform();
+        if (SINEOFF) {   /* the transform rebuilds the rules: carry each one's selection over from the rule it came from */
+            char *m = malloc(NR + 1);
+            for (int r = 0; r < NR; r++) m[r] = R[r].orig >= 0 && R[r].orig < SINE_N ? SINEOFF[R[r].orig] : 0;
+            free(SINEOFF); SINEOFF = m; SINE_N = NR;
+        }
+    }
     if (RES) {
         dt_init(&RH); dt_init(&RB); dt_init(&SH); dt_init(&SU); dt_init(&SG); dt_init(&RSUB); dt_init(&RHE); dt_init(&RDEM); dt_init(&RALL);
         int st = res_run(ratio); double secs = now_s() - T0;
