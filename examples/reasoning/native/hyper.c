@@ -1526,7 +1526,7 @@ static int sine_on(void) {
 static void sine_off(void) { free(SINEOFF); SINEOFF = NULL; }
 static int attempt_inner(double limit, int ratio, const char *base, const char *pj, int loud) {
     DEADLINE = now_s() + limit;
-    if (MAGIC) {
+    if (MAGIC && !RES) {   /* magic sets serve the hyperresolution engine; resolution proofs cite the original rules */
         magic_transform();
         if (SINEOFF) {   /* the transform rebuilds the rules: carry each one's selection over from the rule it came from */
             char *m = malloc(NR + 1);
