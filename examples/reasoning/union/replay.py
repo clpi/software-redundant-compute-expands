@@ -39,6 +39,8 @@ def lex(s):
     out, i = [], 0
     while i < len(toks):   # drop "! [X0,X1] :" binders: free variables are universal anyway
         if toks[i] == "!" and i + 1 < len(toks) and toks[i + 1] == "[":
+            if "]" not in toks[i:]:
+                raise Bad("a quantifier without the end of its variable list")
             j = toks.index("]", i)
             if j + 1 < len(toks) and toks[j + 1] == ":":
                 i = j + 2

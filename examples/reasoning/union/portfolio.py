@@ -18,6 +18,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -168,8 +169,6 @@ def main():
     threading.Thread(target=sample, daemon=True).start()
     rec = {"problem": prob, "limit": limit, "solvers": solvers, "status": "Timeout", "winner": None,
            "found": {}, "rejected": {}}
-    lock = threading.Lock()
-
     def verify(name, out):
         """check a native proof, or replay another prover's proof and check that"""
         pf = os.path.join(tmp, name + ".json")
@@ -234,6 +233,7 @@ def main():
     rec["rss_sampled_together_kib"] = peak["total"]  # the solvers, measured every 10 ms
     rec["rss_sampled_all_kib"] = peak.get("all", 0)  # the same plus this driver and the replays
     rec["rss_max_kib"] = max(each.values()) if each else None
+    shutil.rmtree(tmp, ignore_errors=True)
     print(json.dumps(rec))
     return 0 if rec["status"] == "Unsatisfiable" else 1
 
