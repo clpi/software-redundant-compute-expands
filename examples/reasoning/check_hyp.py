@@ -387,6 +387,117 @@ def ep_axiom(cl):
     return "not an equality axiom"
 
 
+def check_ext(st, cl, have, depth):
+    """parents |= C when parents and the Skolemized negation of C are refuted: the head of C becomes a
+    goal, each body literal a fact, every variable of C a constant that occurs in no parent"""
+    if depth > MAX_NEST:
+        return "replayed steps nest too deep"
+    frm, sub, sk = st.get("from"), st.get("sub"), st.get("sk", {})
+    if not isinstance(frm, list) or not isinstance(sub, list) or not sub or not isinstance(sk, dict):
+        return "a replayed step needs its parents and its refutation"
+    if any(f not in have for f in frm):
+        return "a premise is not established earlier"
+    mini = {f"xp{k}": have[f] for k, f in enumerate(frm)}
+    used = problem_symbols(mini)
+    h, b = cl
+
+    def vars_of(t, acc):
+        if t[0] == "?":
+            acc.add(t[1])
+        else:
+            for a in t[1:]:
+                vars_of(a, acc)
+        return acc
+    vs = set()
+    for t in ([h] if h is not None else []) + list(b):
+        vars_of(t, vs)
+    sigma = {}
+    for v in vs:
+        c = sk.get(str(v))
+        if not isinstance(c, str) or not c.startswith("$sk") or c in used or c in sigma.values():
+            return "each variable of the clause needs its own fresh constant"
+        sigma[v] = c
+
+    def ground(t):
+        return (sigma[t[1]],) if t[0] == "?" else (t[0],) + tuple(ground(a) for a in t[1:])
+    for i, a in enumerate(b):
+        mini[f"xnb{i}"] = (ground(a), [])
+    if h is not None:
+        mini["xnh"] = (None, [ground(h)])
+    if any(str(x.get("input", "")).startswith("$lem_") for x in sub):
+        return "a replayed step may not use lemmas"
+    if "atom" in sub[0]:   # the sub-proof came from the hyperresolution engine
+        err = check_hyper(mini, sub)
+        return f"its refutation: {err}" if err else None
+    err, _ = check_steps(mini, sub, {"def": {}}, depth + 1)
+    if err:
+        return f"its refutation: {err}"
+    last = sub[-1]
+    if last["head"] is not None or last["body"]:
+        return "its refutation does not end in the empty clause"
+    return None
+
+
+MAX_NEST = 64
+
+
+def vars_in(t, acc):
+    if t[0] == "?":
+        acc.add(t[1])
+    else:
+        for a in t[1:]:
+            vars_in(a, acc)
+    return acc
+
+
+def check_split(st, cl, have, depth):
+    """parents |= false by cases: one parent S is split into parts that share no variable, so S says
+    that one of the parts holds for all values of its variables; each part, assumed as a clause with the
+    parents, has its own refutation, carried in the step and checked here"""
+    if depth > MAX_NEST:
+        return "case splits nest too deep"
+    if cl[0] is not None or cl[1]:
+        return "a case split concludes the empty clause"
+    frm, k, parts, subs = st.get("from"), st.get("split"), st.get("parts"), st.get("subs")
+    if not isinstance(frm, list) or any(f not in have for f in frm):
+        return "a premise is not established earlier"
+    if not isinstance(k, int) or not 0 <= k < len(frm):
+        return "no clause to split"
+    h, b = have[frm[k]]
+    lits = ([(False, h)] if h is not None else []) + [(True, a) for a in b]
+    if not isinstance(parts, list) or not isinstance(subs, list) or len(parts) != len(subs) or len(parts) < 2:
+        return "a case split needs two or more parts, each with its refutation"
+    flat = [i for p in parts for i in p] if all(isinstance(p, list) and p for p in parts) else None
+    if flat is None or sorted(flat) != list(range(len(lits))) or any(not isinstance(i, int) for i in flat):
+        return "the parts do not divide the clause's literals"
+    seen = set()
+    for p in parts:
+        vs = set()
+        for i in p:
+            vars_in(lits[i][1], vs)
+        if vs & seen:
+            return "two parts share a variable"
+        seen |= vs
+    mini0 = {f"xp{j}": have[f] for j, f in enumerate(frm)}
+    for p, sub in zip(parts, subs):
+        pos = [lits[i][1] for i in p if not lits[i][0]]
+        mini = dict(mini0)
+        mini["xd"] = (pos[0] if pos else None, [lits[i][1] for i in p if lits[i][0]])
+        if not isinstance(sub, list) or not sub:
+            return "a part has no refutation"
+        if any(str(x.get("input", "")).startswith("$lem_") for x in sub):
+            return "a case may not use lemmas"
+        if "atom" in sub[0]:
+            err = check_hyper(mini, sub)
+        else:
+            err, _ = check_steps(mini, sub, {"def": {}}, depth + 1)
+            if not err and (sub[-1]["head"] is not None or sub[-1]["body"]):
+                err = "it does not end in the empty clause"
+        if err:
+            return f"a case: {err}"
+    return None
+
+
 def check_resolution(cls, steps):
     """steps are clauses: {"input": name} must be a variant of that problem clause; {"from": [i, j, k]}
     must be a variant of the binary resolvent of clause i's head with body literal k of clause j"""
@@ -407,7 +518,18 @@ def check_steps(cls, steps, tgt, depth=0):
     have = {}
     for n, st in enumerate(steps):
         cl = (from_json(st["head"]) if st["head"] is not None else None, [from_json(a) for a in st["body"]])
-        if "input" in st and st["input"].startswith("$lem_") and st["input"] not in cls:
+        if st.get("rule") == "ext":
+            # a step carried over from another prover's proof: the clause follows from earlier clauses
+            # because those clauses, with the clause's negation (each variable replaced by a fresh
+            # constant), have a refutation, which is carried in the step and checked here
+            why = check_ext(st, cl, have, depth)
+            if why:
+                return f"REJECTED: step {n}: {why}", have
+        elif st.get("rule") == "split":
+            why = check_split(st, cl, have, depth)
+            if why:
+                return f"REJECTED: step {n}: {why}", have
+        elif "input" in st and st["input"].startswith("$lem_") and st["input"] not in cls:
             # a lemma reused from an earlier problem: its own proof, from this problem's clauses, is
             # carried in the step and replayed here; the lemma must be a variant of its last clause
             sub = st.get("lemma_proof")
@@ -521,6 +643,41 @@ def check_steps(cls, steps, tgt, depth=0):
     return None, have
 
 
+def check_hyper(cls, steps):
+    """a hyperresolution proof: each step instantiates a clause's head from parents for its body
+    literals; returns None when it ends in the empty conclusion, else the rejection"""
+    have = {}
+    for n, st in enumerate(steps):
+        rule = cls.get(st["rule"])
+        if rule is not None and "unfold" in st:
+            rule = unfold_clause(cls, rule, st["unfold"])
+        if rule is None:
+            return f"REJECTED: step {n}: no clause {st['rule']}"
+        head, body = rule
+        par = st["parents"]
+        if any(p not in have for p in par):
+            return f"REJECTED: step {n}: a parent is not established earlier"
+        if len(par) != len(body):
+            return f"REJECTED: step {n}: {len(par)} parents for {len(body)} body literals of {st['rule']}"
+        s = {}
+        for k, (lit, p) in enumerate(zip(body, par)):
+            s = unify(rename(lit, "r"), rename(have[p], k), s)
+            if s is None:
+                return f"REJECTED: step {n}: body literal {k} of {st['rule']} does not unify with its parent"
+        last = n == len(steps) - 1
+        if st["atom"] is None:
+            if head is not None or not last:
+                return f"REJECTED: step {n}: an empty conclusion needs a clause without a head, as the last step"
+            return None
+        if head is None:
+            return f"REJECTED: step {n}: {st['rule']} has no head"
+        atom = from_json(st["atom"])
+        if not instance(atom, subst(rename(head, "r"), s)):
+            return f"REJECTED: step {n}: atom is not an instance of the head of {st['rule']} under the unifier"
+        have[st["id"]] = atom
+    return "REJECTED: no empty conclusion"
+
+
 def main():
     prob, pf = sys.argv[1], sys.argv[2]
     root = sys.argv[sys.argv.index("--root") + 1] if "--root" in sys.argv else os.path.dirname(os.path.dirname(os.path.dirname(prob)))
@@ -528,46 +685,14 @@ def main():
     steps = json.load(open(pf))
     if steps and ("input" in steps[0] or "from" in steps[0]):
         return check_resolution(cls, steps)
-    have = {}
-    for n, st in enumerate(steps):
-        rule = cls.get(st["rule"])
-        if rule is not None and "unfold" in st:
-            rule = unfold_clause(cls, rule, st["unfold"])
-        if rule is None:
-            print(f"REJECTED: step {n}: no clause {st['rule']}")
-            return 1
-        head, body = rule
-        par = st["parents"]
-        if any(p not in have for p in par):
-            print(f"REJECTED: step {n}: a parent is not established earlier")
-            return 1
-        if len(par) != len(body):
-            print(f"REJECTED: step {n}: {len(par)} parents for {len(body)} body literals of {st['rule']}")
-            return 1
-        s = {}
-        for k, (lit, p) in enumerate(zip(body, par)):
-            s = unify(rename(lit, "r"), rename(have[p], k), s)
-            if s is None:
-                print(f"REJECTED: step {n}: body literal {k} of {st['rule']} does not unify with its parent")
-                return 1
-        last = n == len(steps) - 1
-        if st["atom"] is None:
-            if head is not None or not last:
-                print(f"REJECTED: step {n}: an empty conclusion needs a clause without a head, as the last step")
-                return 1
-            print("CHECKED")
-            return 0
-        if head is None:
-            print(f"REJECTED: step {n}: {st['rule']} has no head")
-            return 1
-        atom = from_json(st["atom"])
-        if not instance(atom, subst(rename(head, "r"), s)):
-            print(f"REJECTED: step {n}: atom is not an instance of the head of {st['rule']} under the unifier")
-            return 1
-        have[st["id"]] = atom
-    print("REJECTED: no empty conclusion")
-    return 1
+    err = check_hyper(cls, steps)
+    print(err or "CHECKED")
+    return 1 if err else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (AssertionError, KeyError, IndexError, TypeError, ValueError, RecursionError) as e:
+        print(f"REJECTED: malformed proof ({type(e).__name__})")
+        sys.exit(1)
