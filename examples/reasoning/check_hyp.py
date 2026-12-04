@@ -398,8 +398,10 @@ def check_ext(st, cl, have, depth):
     if any(f not in have for f in frm):
         return "a premise is not established earlier"
     mini = {f"xp{k}": have[f] for k, f in enumerate(frm)}
-    used = problem_symbols(mini)
     h, b = cl
+    # a constant standing for a variable must occur nowhere else: not in a parent, and not in the
+    # clause itself (else "p($sk0) <- p(X)" would pass by refuting p($sk0) with p($sk0))
+    used = problem_symbols(dict(mini, xself=cl))
 
     def vars_of(t, acc):
         if t[0] == "?":

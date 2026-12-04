@@ -233,10 +233,27 @@ def main():
     rec["rss_sampled_together_kib"] = peak["total"]  # the solvers, measured every 10 ms
     rec["rss_sampled_all_kib"] = peak.get("all", 0)  # the same plus this driver and the replays
     rec["rss_max_kib"] = max(each.values()) if each else None
+    # a replay still running for a solver that lost: stop its prover calls and do not wait for its threads
+    for kid in children(os.getpid()):
+        kill_tree(kid)
     shutil.rmtree(tmp, ignore_errors=True)
-    print(json.dumps(rec))
+    print(json.dumps(rec), flush=True)
     return 0 if rec["status"] == "Unsatisfiable" else 1
 
 
+def children(pid):
+    out = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                if int(open(f"/proc/{d}/stat").read().rsplit(")", 1)[1].split()[1]) == pid:
+                    out.append(int(d))
+            except (OSError, ValueError, IndexError):
+                pass
+    return out
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stderr.flush()
+    os._exit(code)

@@ -81,6 +81,18 @@ def main():
     smut("a case that does not close", lambda s: s.update(subs=[case1, case2[:2]]))
     smut("a case citing a clause not passed in", lambda s: s.update(**{"from": [0, 1]}))
     smut("a case split that concludes something", lambda s: s.update(body=[["p", ["a"]]]))
+    # a constant chosen for a variable that the clause itself already uses: p($sk0) <- p(X) and
+    # p(X) <- p($sk0) would refute the satisfiable p(a), ~p(b)
+    open(os.path.join(d, "u.p"), "w").write("cnf(pa,axiom, p(a)).\ncnf(npb,axiom, ~p(b)).\n")
+    def bogus(i, h, b):
+        return {"id": i, "head": h, "body": b, "rule": "ext", "from": [], "sk": {"0": "$sk0"},
+                "sub": [inp("f", "xnb0", ["p", ["$sk0"]], []), inp("g", "xnh", None, [["p", ["$sk0"]]]),
+                        {"id": "e", "head": None, "body": [], "from": ["f", "g", 0]}]}
+    sat = [bogus(0, ["p", ["$sk0"]], [["p", "?0"]]), bogus(1, ["p", "?0"], [["p", ["$sk0"]]]),
+           inp(2, "pa", ["p", ["a"]], []), {"id": 3, "head": ["p", ["$sk0"]], "body": [], "from": [2, 0, 0]},
+           {"id": 4, "head": ["p", "?0"], "body": [], "from": [3, 1, 0]}, inp(5, "npb", None, [["p", ["b"]]]),
+           {"id": 6, "head": None, "body": [], "from": [4, 5, 0]}]
+    bad_u = check(d, sat, "u.p")
     p = copy.deepcopy(split)
     p[0]["body"] = [["p", "?0"], ["q", "?0"]]   # parts sharing a variable (and not the problem clause)
     scases.append(("parts sharing a variable", p, "REJECTED"))
@@ -89,7 +101,9 @@ def main():
         got = check(d, p, "s.p")
         if not got.startswith(want):
             bad.append(f"{name}: {got}")
-    cases_n = len(scases)
+    cases_n = len(scases) + 1
+    if not bad_u.startswith("REJECTED"):
+        bad.append(f"a constant the clause already uses: {bad_u}")
     for name, p, want in cases:
         got = check(d, p)
         if not got.startswith(want):
