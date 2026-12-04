@@ -10,6 +10,7 @@ be refuted natively, the replay fails.
 
 usage: replay.py PROBLEM.p ROOT PROVER_OUTPUT OUT.json [--hyper PATH] [--step-limit S]
 """
+import concurrent.futures
 import json
 import os
 import re
@@ -22,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from check_hyp import read_problem, clause_variant  # noqa: E402
 
+
+JOBS = int(os.environ.get("REPLAY_JOBS", os.cpu_count() or 1))
 
 # a replayed step is refuted from its own parents alone: no learned lemmas or hints
 CLEAN_ENV = {k: v for k, v in os.environ.items() if k not in ("HYPER_LIB", "HYPER_HINTS")}
@@ -309,7 +312,7 @@ def replay(prob, root, out_text, hyper, step_limit, deadline=None):
         raw = parse_vampire(out_text)
     if not raw:
         raise Bad("no proof found in the output")
-    clean, anc, proof = {}, {}, []
+    clean, anc, proof, jobs = {}, {}, [], []
     for sid, text, parents, name in raw:
         try:
             lits = parse_clause(text)
@@ -342,16 +345,33 @@ def replay(prob, root, out_text, hyper, step_limit, deadline=None):
             if same is not None:   # a restatement of a parent
                 anc[sid] = [same]
                 continue
-            lim = step_limit
-            if deadline is not None:
-                lim = deadline - time.time()   # a hard step may use all the time left
-                if lim < 0.05:
-                    raise Bad("out of time")
-            proof.append(ext_step(sid, cl, frm, clean, hyper, lim))
+            # every clause is known in advance, so the steps are replayed side by side below
+            jobs.append((len(proof), sid, cl, frm, {f: clean[f] for f in frm}))
+            proof.append(None)
         clean[sid] = cl
         anc[sid] = [sid]
-    if not proof or proof[-1]["head"] is not None or proof[-1]["body"]:
+    if not proof or (proof[-1] is not None and (proof[-1]["head"] is not None or proof[-1]["body"])) \
+            or (proof[-1] is None and (jobs[-1][2][0] is not None or jobs[-1][2][1])):
         raise Bad("the proof does not end in the empty clause")
+
+    def run(job):
+        k, sid, cl, frm, par = job
+        lim = step_limit
+        if deadline is not None:
+            lim = deadline - time.time()   # a hard step may use all the time left
+            if lim < 0.05:
+                raise Bad("out of time")
+        return k, ext_step(sid, cl, frm, par, hyper, lim)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=JOBS) as pool:
+        futs = [pool.submit(run, j) for j in jobs]
+        try:
+            for f in concurrent.futures.as_completed(futs):
+                k, st = f.result()
+                proof[k] = st
+        except Bad:
+            for f in futs:
+                f.cancel()
+            raise
     return proof
 
 
@@ -447,7 +467,7 @@ class Avatar:
                     self.defs[a[1][0]] = ([x[1] for x in a[1][1:]], a[2])
         avdef = {}
         for name, role, form, ann in raw:
-            if ann.startswith("introduced("):
+            if ann.startswith("introduced(") and not ann.startswith("introduced(theory"):
                 self.ent[name] = {"kind": "def"}
                 if "avatar_definition" in ann and "<=>" in form:
                     f = form.strip()

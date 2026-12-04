@@ -114,6 +114,31 @@ the training half including these settings (`bench/sched-eq-v6.txt`), the held-o
 193, Vampire 204, E 183 (both gains, ANA003-1 and COL002-3, were problems only Vampire solved; none
 lost), every proof checked. Receipts: `reasoning/receipts-terms/v8-ep`.
 
+The union (`union/`): native, Vampire and E run at once on separate cores, and the first proof that
+our checker accepts wins. A Vampire or E refutation is not trusted: `union/replay.py` replays it one
+clause at a time through the native prover. Each clause becomes an `ext` step: the clause follows
+from its parents because the parents plus the clause's negation (its variables replaced by fresh
+constants) have a refutation, which the step carries and `check_hyp.py` checks. Vampire's named
+definitions are unfolded. Its AVATAR splitting becomes `split` steps: a parent whose literals fall
+into parts that share no variable says that one part holds everywhere, so the empty clause follows
+when each part, assumed as a clause, has its own checked refutation (`tests/ext_rule.py`, 18 cases,
+including tampered proofs). So a proof from any of the three solvers ends up checked by the same
+checker, and a problem one of them solves can be lost only if its proof fails replay.
+
+On all 450 equality problems, 30 s per solver (the solvers alone were run again for the same
+comparison, three at a time): the union solves 428, Vampire 420, E 369 (native alone 385 in v6b).
+No problem that Vampire, E or native solves alone is lost, and no proof was rejected. On the held-out
+half: 213, Vampire 207, E 183. All 789 saved Vampire and E proofs from the runs alone replay and check.
+Costs: the union uses three cores, its peak memory is the sum of the three (median 36 MB, maximum
+2.1 GB, against Vampire's 12 MB and 0.71 GB), and the wall time includes replay. On the 420 problems
+Vampire solves, the union's total wall is 419 s against Vampire's 762 s (median 0.06 s against 0.15
+s); it is slower by more than 0.1 s on 30 of them, by 20 s or more on two (HWV003-1, replaying 651
+steps one at a time, now 6 s with the steps replayed side by side; LCL325-3, where Vampire took 30 s
+instead of 6 s with the other two solvers running). One near-limit solve is not covered: an earlier
+E run solved SYO038-1.003.004 in 27 s, and E timed out on it both in the run alone and in the union.
+Native's lemma library and hints were fit on the training half. Receipts:
+`reasoning/receipts-terms/v10-union`.
+
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
 
 254 TPTP v9.0.0 problems of class CNF_UNS_EPR_NEQ_HRN, 30 s wall limit, three runs in parallel
