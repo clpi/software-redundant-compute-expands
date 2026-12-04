@@ -16,8 +16,14 @@ def main():
     rest = sys.argv[4:]
     done = set()
     if os.path.exists(out):
-        done = {json.loads(line)["problem_rel"] for line in open(out) if line.strip()}
+        for line in open(out):
+            try:
+                done.add(json.loads(line)["problem_rel"])
+            except (ValueError, KeyError):   # a line cut off by an interrupted run: that problem runs again
+                pass
     probs = [p.strip() for p in open(lst) if p.strip()]
+    if os.path.exists(out) and os.path.getsize(out) and not open(out, "rb").read().endswith(b"\n"):
+        open(out, "a").write("\n")   # end a cut-off line so the next record starts on its own
     with open(out, "a") as fo:
         for k, p in enumerate(probs):
             if p in done:
@@ -31,6 +37,7 @@ def main():
             rec["problem_rel"] = p
             fo.write(json.dumps(rec) + "\n")
             fo.flush()
+            done.add(p)
             print(f"{k + 1}/{len(probs)} {p} {rec.get('status')} {rec.get('winner')} {rec.get('wall')}", flush=True)
 
 

@@ -15,6 +15,7 @@ env: VAMPIRE, EPROVER, HORNC (native driver), HYPER (native prover used for repl
 prints one JSON line: status, winner, wall, rss_sum_kib, rss_max_kib, proof_steps, ...
 """
 import json
+import math
 import os
 import queue
 import re
@@ -31,7 +32,7 @@ REASON = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import replay  # noqa: E402
 
-MEMRUN = os.environ.get("MEMRUN", "memrun")
+MEMRUN = os.environ.get("MEMRUN", os.path.join(REASON, "bench", "memrun"))  # gcc -O2 -o memrun memrun.c
 VAMPIRE = os.environ.get("VAMPIRE", "vampire")
 EPROVER = os.environ.get("EPROVER", "eprover")
 HORNC = os.environ.get("HORNC", os.path.join(REASON, "native", "horn"))
@@ -112,9 +113,12 @@ def native_checker(out):
     return "check_res.py" if e.startswith("ord") else "check_hyp.py" if e in ("hyper", "res") else "check.py"
 
 
-def check(prob, root, pf, checker="check_hyp.py"):
-    c = subprocess.run([sys.executable, os.path.join(REASON, checker), prob, pf, "--root", root],
-                       capture_output=True, text=True)
+def check(prob, root, pf, checker="check_hyp.py", timeout=None):
+    try:
+        c = subprocess.run([sys.executable, os.path.join(REASON, checker), prob, pf, "--root", root],
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:   # the child is killed; an unfinished check proves nothing
+        return False
     return c.returncode == 0 and "CHECKED" in c.stdout
 
 
@@ -129,7 +133,7 @@ def main():
     extra = float(a[a.index("--replay-extra") + 1]) if "--replay-extra" in a else 30
     tmp = tempfile.mkdtemp()
     npf = os.path.join(tmp, "native.json")
-    L = str(int(limit))
+    L = str(max(1, math.ceil(limit)))   # solvers take whole seconds; the deadline below stays exact
     cmds = {"native": ["timeout", L, HORNC, prob, "--root", root, "--proof-json", npf],
             "vampire": [VAMPIRE, "--mode", "casc", "-t", L, "--include", root, prob],
             "eprover": [EPROVER, "--auto", "-s", "--proof-object", f"--cpu-limit={L}", "--tptp3-in", prob]}
@@ -161,9 +165,23 @@ def main():
             peak["total"] = max(peak["total"], tot)
             stop.wait(0.01)
 
+    bad = [n for n in solvers if n not in cmds]
+    if bad:
+        print(json.dumps({"problem": prob, "status": "Error", "error": f"unknown solver {bad[0]}"}))
+        return 2
+
+    def left():
+        return max(1.0, deadline + extra + 5 - time.time())
+
     for name in solvers:
-        p = subprocess.Popen([MEMRUN] + cmds[name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             env=env, text=True, start_new_session=True)
+        try:
+            p = subprocess.Popen([MEMRUN] + cmds[name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 env=env, text=True, start_new_session=True)
+        except OSError as e:   # stop what already started before giving up
+            for q in procs.values():
+                kill_tree(q.pid)
+            print(json.dumps({"problem": prob, "status": "Error", "error": f"cannot start {name}: {e}"}))
+            return 2
         procs[name] = p
         threading.Thread(target=reap, args=(name, p), daemon=True).start()
     threading.Thread(target=sample, daemon=True).start()
@@ -174,12 +192,12 @@ def main():
         pf = os.path.join(tmp, name + ".json")
         info = {}
         if name == "native":
-            ok, why, pf = check(prob, root, npf, native_checker(out)), "native checker", npf
+            ok, why, pf = check(prob, root, npf, native_checker(out), left()), "native checker", npf
         else:
             try:
                 proof = replay.replay(prob, root, out, HYPER, 5, deadline=max(deadline, time.time()) + extra)
                 json.dump(proof, open(pf, "w"))
-                ok, why = check(prob, root, pf), "replay checked"
+                ok, why = check(prob, root, pf, timeout=left()), "replay checked"
                 info["replayed_steps"] = count(proof, "ext")
                 info["case_splits"] = count(proof, "split")
             except replay.Bad as e:
@@ -211,8 +229,10 @@ def main():
         steps = json.load(open(pf))
         rec["proof_steps"] = len(steps)
         rec["proof_steps_with_replays"] = size(steps)
-        if outp:
-            json.dump(steps, open(outp, "w"))
+        if outp:   # written whole or not at all
+            with open(outp + ".part", "w") as f:
+                json.dump(steps, f)
+            os.replace(outp + ".part", outp)
         break
     for name, p in procs.items():
         if p.poll() is None:

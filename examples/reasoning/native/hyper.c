@@ -210,6 +210,7 @@ static unit *U; static int NU, CU;
 static int *PAR; static long NPAR, CPAR;
 static dtree KEPT, ACT;
 static char *SINEOFF;   /* --sine: input clauses left out of this attempt */
+static int SINE_N;      /* rules the mask covers; rules added later (magic sets) are kept */
 static int OUT_OF_CLASS, MAGIC, RES, SINGLE, MAXW, DROPPED, EQ = -1, HAS_EQ, SCHED_RATIO = 5, SELMODE;   /* DROPPED: the weight bound discarded a clause, so saturation proves nothing */ static const char *WHY = "";
 
 /* ---------------- TPTP CNF reader with nested terms */
@@ -1170,7 +1171,7 @@ static int res_run(double ratio) {
     if (GW || W2ON || EW1 || EW2 || NEHQ) { GSYM = xmalloc(NSY + 1); memset(GSYM, 0, NSY + 1); for (int r = 0; r < NR; r++) if (R[r].head < 0 || (SOSM && R[r].conj)) { for (int i = 0; i < R[r].nb; i++) gmark(R[r].body[i]); if (R[r].head >= 0) gmark(R[r].head); } }
     NGTV = 0; if (GTW) { for (int r = 0; r < NR; r++) if (R[r].head < 0 || (SOSM && R[r].conj)) { for (int i = 0; i < R[r].nb; i++) for (int k = 0; k < T[R[r].body[i]].n; k++) gt_add(ARG(R[r].body[i], k)); if (R[r].head >= 0) for (int k = 0; k < T[R[r].head].n; k++) gt_add(ARG(R[r].head, k)); }
         qsort(GTV, NGTV, sizeof(int), icmp); }
-    for (int r = 0; r < NR && RREF < 0; r++) { if (SINEOFF && SINEOFF[r]) continue; int banks[MAXB]; for (int i = 0; i < R[r].nb; i++) banks[i] = 0; int c = new_clause(R[r].head, 0, R[r].body, banks, R[r].nb, -1, -1, -1, r); if (c >= 0) keep_clause(c); }
+    for (int r = 0; r < NR && RREF < 0; r++) { if (SINEOFF && r < SINE_N && SINEOFF[r]) continue; int banks[MAXB]; for (int i = 0; i < R[r].nb; i++) banks[i] = 0; int c = new_clause(R[r].head, 0, R[r].body, banks, R[r].nb, -1, -1, -1, r); if (c >= 0) keep_clause(c); }
     long picks = 0;
     int ninput = NC;
     hints_on();
@@ -1499,7 +1500,7 @@ static int sine_rsyms(int r, int *buf, int cap) {
 static int sine_on(void) {
     if (SINET <= 0 || !RES) return 0;
     int *occ = calloc(NSY + 1, sizeof(int)), sy[512]; char *reached = calloc(NSY + 1, 1), *fresh = calloc(NSY + 1, 1);
-    SINEOFF = malloc(NR + 1);
+    SINEOFF = malloc(NR + 1); SINE_N = NR;
     for (int r = 0; r < NR; r++) { int n = sine_rsyms(r, sy, 512); for (int i = 0; i < n; i++) occ[sy[i]]++; }
     for (int r = 0; r < NR; r++) {
         const char *nm = SY[R[r].name].name; int gen = !strncmp(nm, "$ep_", 4) || !strncmp(nm, "$tgt_", 5) || !strncmp(nm, "$lem_", 5);

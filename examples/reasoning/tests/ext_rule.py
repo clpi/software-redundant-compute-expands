@@ -93,15 +93,21 @@ def main():
            {"id": 4, "head": ["p", "?0"], "body": [], "from": [3, 1, 0]}, inp(5, "npb", None, [["p", ["b"]]]),
            {"id": 6, "head": None, "body": [], "from": [4, 5, 0]}]
     bad_u = check(d, sat, "u.p")
-    p = copy.deepcopy(split)
-    p[0]["body"] = [["p", "?0"], ["q", "?0"]]   # parts sharing a variable (and not the problem clause)
-    scases.append(("parts sharing a variable", p, "REJECTED"))
+    # parts sharing a variable: the problem clause itself has them, so only the split check can object
+    open(os.path.join(d, "v.p"), "w").write("cnf(s,axiom, ~p(X) | ~q(X)).\ncnf(f1,axiom, p(a)).\ncnf(f2,axiom, q(a)).\n")
+    vc1 = [inp("d", "xd", None, [["p", "?0"]]), inp("p", "xp1", ["p", ["a"]], []), {"id": "e", "head": None, "body": [], "from": ["p", "d", 0]}]
+    vc2 = [inp("d", "xd", None, [["q", "?0"]]), inp("q", "xp2", ["q", ["a"]], []), {"id": "e", "head": None, "body": [], "from": ["q", "d", 0]}]
+    vsplit = [inp(0, "s", None, [["p", "?0"], ["q", "?0"]]), inp(1, "f1", ["p", ["a"]], []), inp(2, "f2", ["q", ["a"]], []),
+              {"id": 3, "head": None, "body": [], "rule": "split", "from": [0, 1, 2], "split": 0, "parts": [[0], [1]], "subs": [vc1, vc2]}]
+    bad_v = check(d, vsplit, "v.p")
     bad = []
     for name, p, want in scases:
         got = check(d, p, "s.p")
         if not got.startswith(want):
             bad.append(f"{name}: {got}")
-    cases_n = len(scases) + 1
+    cases_n = len(scases) + 2
+    if "share a variable" not in bad_v:
+        bad.append(f"parts sharing a variable: {bad_v}")
     if not bad_u.startswith("REJECTED"):
         bad.append(f"a constant the clause already uses: {bad_u}")
     for name, p, want in cases:

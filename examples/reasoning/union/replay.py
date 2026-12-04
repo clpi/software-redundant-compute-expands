@@ -24,7 +24,8 @@ sys.path.insert(0, os.path.dirname(HERE))
 from check_hyp import read_problem, clause_variant  # noqa: E402
 
 
-JOBS = int(os.environ.get("REPLAY_JOBS", os.cpu_count() or 1))
+# prover calls at once while replaying; the default stays within the portfolio's three cores
+JOBS = int(os.environ.get("REPLAY_JOBS", min(3, os.cpu_count() or 1)))
 
 # a replayed step is refuted from its own parents alone: no learned lemmas or hints
 CLEAN_ENV = {k: v for k, v in os.environ.items() if k not in ("HYPER_LIB", "HYPER_HINTS")}
@@ -740,7 +741,7 @@ def sym_variant(c, d):
     """variants, an equation read either way round"""
     h, b = c
     eqs = ([-1] if h is not None and h[0] == "=" else []) + [i for i, a in enumerate(b) if a[0] == "="]
-    for m in range(1 << min(len(eqs), 6)):
+    for m in range(1 << min(len(eqs), 10)):
         def flip(a, k):
             return ("=", a[2], a[1]) if (m >> k) & 1 else a
         hh = flip(h, eqs.index(-1)) if -1 in eqs else h
