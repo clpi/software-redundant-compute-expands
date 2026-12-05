@@ -422,6 +422,8 @@ def satisfy(cid_lits, prefix):
 
     def res(i, j, v):
         """resolve clause i and j on variable v; a new clause id"""
+        if j is None or j not in cls:
+            raise Bad("a propositional literal has no reason clause")
         A, B = cls[i], cls[j]
         a = next(k for k, (s, x) in enumerate(A) if x == v)
         b = next(k for k, (s, x) in enumerate(B) if x == v)
@@ -467,7 +469,11 @@ def satisfy(cid_lits, prefix):
             cur = confl
             if dlev[0] == 0:
                 # resolve the conflict back through the reasons to the empty clause
+                # every literal of a level-0 conflict was set by propagation (level 0 has no
+                # decisions), so each has a reason clause
                 while cls[cur]:
+                    if any(y not in val for _, y in cls[cur]):
+                        raise Bad("a level-0 conflict holds an unset literal")
                     x = max((y for _, y in cls[cur]), key=lambda y: trail.index(y))
                     cur = res(cur, reason[x], x)
                 return steps

@@ -503,6 +503,8 @@ def check_gen(cls, steps, depth=0, have=None, nest=0):
                 return f"REJECTED: step {n}: {got}", have
             if not gen_variant(cl, got):
                 return f"REJECTED: step {n}: not a variant of the inference", have
+        if not isinstance(st.get("id"), (str, int)):
+            return f"REJECTED: step {n}: a step needs an id", have
         have[st["id"]] = cl
         syms_of(cl, used)
     return None, have

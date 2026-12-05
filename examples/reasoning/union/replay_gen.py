@@ -322,10 +322,11 @@ def follow(tree, have, sid, limit=64):
                     for st0, cl0, ci0 in frontier:
                         h3 = dict(h2)
                         h3[ci0] = cl0
-                        for x in st0:
-                            pass
                         apply(rules, op, [ci0, ids[1]], h3, st0, nxt, seen)
                     out += nxt
+                    frontier = nxt   # each round rewrites the last round's results again
+                    if not frontier:
+                        break
                     frontier = nxt
                     if not nxt or len(out) > 4 * limit:
                         break
