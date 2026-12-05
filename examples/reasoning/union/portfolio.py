@@ -11,6 +11,7 @@ peak memory is up to the sum of their peaks (rss_sum_kib); a single solver uses 
 peak.
 
 usage: portfolio.py PROBLEM.p ROOT [--limit S] [--proof-json OUT] [--solvers native,vampire,eprover] [--replay-extra S]
+                    [--stagger S] [--delay NAME=S] [--no-zygote] [--front-spent S --front-note TEXT (from ufront)]
 env: VAMPIRE, EPROVER, HORNC (native driver), HYPER (native prover used for replay), MEMRUN
 prints one JSON line: status, winner, wall, rss_sum_kib, rss_max_kib, proof_steps, ...
 """
@@ -31,6 +32,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REASON = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import replay  # noqa: E402
+import zygote  # noqa: E402
+
+ZYGOTE = None   # the pre-loaded checker process, started in main() before any thread
 
 MEMRUN = os.environ.get("MEMRUN", os.path.join(REASON, "bench", "memrun"))  # gcc -O2 -o memrun memrun.c
 VAMPIRE = os.environ.get("VAMPIRE", "vampire")
@@ -117,6 +121,13 @@ def native_checker(out):
 
 
 def check(prob, root, pf, checker="check_hyp.py", timeout=None):
+    if ZYGOTE is not None:
+        t = time.time()
+        got = ZYGOTE.check(checker, prob, pf, root, timeout)
+        if got is not None and got[0] in (0, 1):   # a verdict from the checker itself
+            return got[0] == 0 and got[1]
+        if timeout is not None:   # no verdict (worker killed or crashed): a fresh process decides
+            timeout = max(1.0, timeout - (time.time() - t))
     try:
         c = subprocess.run([sys.executable, os.path.join(REASON, checker), prob, pf, "--root", root],
                            capture_output=True, text=True, timeout=timeout)
@@ -130,16 +141,29 @@ def main():
     prob, root = a[0], a[1]
     limit = float(a[a.index("--limit") + 1]) if "--limit" in a else 30
     outp = a[a.index("--proof-json") + 1] if "--proof-json" in a else None
-    solvers = (a[a.index("--solvers") + 1] if "--solvers" in a else "native,vampire,eprover").split(",")
+    solvers = (a[a.index("--solvers") + 1] if "--solvers" in a else "native,vampire,eprover,z3core").split(",")
     # replaying another prover's proof may run past the solving limit by this much; the wall time reported
     # includes it
     extra = float(a[a.index("--replay-extra") + 1]) if "--replay-extra" in a else 30
+    # the native prover runs alone this long first; the others start then, or at once if native stops
+    # without a checked proof. Problems native settles quickly then cost one solver's memory.
+    stagger = float(a[a.index("--stagger") + 1]) if "--stagger" in a else 0.0
+    delays = {"z3core": 1.0}
+    for k, x in enumerate(a):
+        if x == "--delay":   # --delay NAME=SECONDS
+            n, v = a[k + 1].split("=")
+            delays[n] = float(v)
+    global ZYGOTE
+    if "--no-zygote" not in a:
+        ZYGOTE = zygote.start()
     tmp = tempfile.mkdtemp()
     npf = os.path.join(tmp, "native.json")
     L = str(max(1, math.ceil(limit)))   # solvers take whole seconds; the deadline below stays exact
-    cmds = {"native": ["timeout", L, HORNC, prob, "--root", root, "--proof-json", npf],
+    cmds = {"native": [HORNC, prob, "--root", root, "--proof-json", npf],   # the cutoff below stops it
             "vampire": [VAMPIRE, "--mode", "casc", "-t", L, "--include", root, prob],
-            "eprover": [EPROVER, "--auto", "-s", "--proof-object", f"--cpu-limit={L}", "--tptp3-in", prob]}
+            "eprover": [EPROVER, "--auto", "-s", "--proof-object", f"--cpu-limit={L}", "--tptp3-in", prob],
+            # Z3 picks the clauses (its unsat core), Vampire proves from them; replayed as a Vampire proof
+            "z3core": [sys.executable, os.path.join(HERE, "z3core.py"), prob, root, L]}
     env = dict(os.environ, TPTP=root)
     t0 = time.time()
     deadline = t0 + limit
@@ -176,30 +200,50 @@ def main():
     def left():
         return max(1.0, deadline + extra + 5 - time.time())
 
-    for name in solvers:
-        try:
-            p = subprocess.Popen([MEMRUN] + cmds[name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 env=env, text=True, start_new_session=True)
-        except OSError as e:   # stop what already started before giving up
-            for q in procs.values():
-                kill_tree(q.pid)
-            print(json.dumps({"problem": prob, "status": "Error", "error": f"cannot start {name}: {e}"}))
-            return 2
-        procs[name] = p
-        threading.Thread(target=reap, args=(name, p), daemon=True).start()
+    began = {}   # each solver gets the full limit from its own start, so a later start loses nothing
+
+    def launch(names):
+        for name in names:
+            try:
+                p = subprocess.Popen([MEMRUN] + cmds[name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     env=env, text=True, start_new_session=True)
+            except OSError as e:   # stop what already started before giving up
+                for q in procs.values():
+                    kill_tree(q.pid)
+                print(json.dumps({"problem": prob, "status": "Error", "error": f"cannot start {name}: {e}"}))
+                return False
+            procs[name] = p
+            began[name] = time.time()
+            threading.Thread(target=reap, args=(name, p), daemon=True).start()
+        return True
+
+    # when each solver starts: native at once; the others after the stagger; a solver with its own
+    # delay (Z3-core by default: it pays off only on hard problems and costs memory at once) after that
+    pending = {}
+    for n in solvers:
+        d = delays.get(n, 0.0) + (stagger if n != "native" and "native" in solvers else 0.0)
+        pending[n] = t0 + d
+    first = [n for n, at in pending.items() if at <= t0]
+    for n in first:
+        del pending[n]
+    if not launch(first):
+        return 2
     threading.Thread(target=sample, daemon=True).start()
 
     def cutoff():
-        """every solver stops at the solving limit in wall time (E's own limit counts CPU time)"""
+        """every solver stops at the solving limit in wall time from its own start (E's own limit
+        counts CPU time)"""
         while not stop.wait(0.05):
-            if time.time() >= deadline + 0.5:
-                for q in list(procs.values()):
-                    if q.poll() is None:
-                        kill_tree(q.pid)
-                return
+            now = time.time()
+            for n, q in list(procs.items()):
+                if q.poll() is None and now >= began[n] + limit + 0.5:
+                    kill_tree(q.pid)
     threading.Thread(target=cutoff, daemon=True).start()
     rec = {"problem": prob, "limit": limit, "solvers": solvers, "status": "Timeout", "winner": None,
            "found": {}, "rejected": {}}
+    if "--front-spent" in a:   # started by ufront after its fast path decided nothing
+        rec["front_spent"] = float(a[a.index("--front-spent") + 1])
+        rec["front_note"] = a[a.index("--front-note") + 1] if "--front-note" in a else ""
     def verify(name, out):
         """check a native proof, or replay another prover's proof and check that"""
         pf = os.path.join(tmp, name + ".json")
@@ -220,10 +264,26 @@ def main():
         done.put(("checked", name, (ok, why, pf, info), time.time() - t0))
 
     running, checking = len(procs), 0
-    while running or checking:
+    while running or checking or pending:
+        now = time.time()
+        due = [n for n, at in pending.items() if at <= now] if running or checking else list(pending)
+        if due:
+            if not launch(due):
+                return 2
+            running += len(due)
+            deadline = max(deadline, time.time() + limit)   # their replays get the same allowance
+            rec.setdefault("started_later", {}).update({n: round(now - t0, 3) for n in due})
+            for n in due:
+                del pending[n]
+            continue
+        wait = max(0.05, deadline + extra + 5 - now)
+        if pending:
+            wait = max(0.0, min(wait, min(pending.values()) - now))
         try:
-            kind, name, payload, at = done.get(timeout=max(0.05, deadline + extra + 5 - time.time()))
+            kind, name, payload, at = done.get(timeout=wait)
         except queue.Empty:
+            if pending:
+                continue
             break
         if kind == "solved":
             running -= 1
@@ -232,11 +292,17 @@ def main():
             if st == "Unsatisfiable":
                 checking += 1
                 threading.Thread(target=verify, args=(name, payload), daemon=True).start()
+            elif name == "native":   # native stopped without a proof: the staggered ones start now
+                for n in pending:
+                    pending[n] = min(pending[n], t0 + delays.get(n, 0.0))
             continue
         checking -= 1
         ok, why, pf, info = payload
         if not ok:
             rec["rejected"][name] = why
+            if name == "native":
+                for n in pending:
+                    pending[n] = min(pending[n], t0 + delays.get(n, 0.0))
             continue
         rec.update(status="Unsatisfiable", winner=name, wall=round(at, 3), **info)
         steps = json.load(open(pf))

@@ -574,6 +574,9 @@ def check_steps(cls, steps, tgt, depth=0):
             target = hi if slot == -1 else (bi[slot] if 0 <= slot < len(bi) else None)
             if target is None or not path:
                 return f"REJECTED: step {n}: no such literal or position", have
+            if not isinstance(path, list) or any(not isinstance(q, int) or q < 0 for q in path):
+                # a negative index would reach the symbol name itself, not an argument
+                return f"REJECTED: step {n}: a position is a list of argument numbers", have
             try:
                 sub = target
                 for q in path:

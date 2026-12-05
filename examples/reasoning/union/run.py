@@ -1,12 +1,14 @@
 """Run portfolio.py on every problem of a list, one problem at a time (each uses three cores).
 
 usage: run.py PROBLEM_LIST ROOT OUT.jsonl [--limit S] [--proof-dir DIR] [portfolio options]
+env: UFRONT=path/to/ufront runs the C fast path first (PORTFOLIO, HORNC as ufront needs them)
 Appends one JSON line per problem and skips problems already in OUT, so it can be resumed.
 """
 import json
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -39,13 +41,18 @@ def main():
             extra = []
             if pdir:
                 extra = ["--proof-json", os.path.join(pdir, p.replace("/", "__") + ".json")]
-            r = subprocess.run([sys.executable, os.path.join(HERE, "portfolio.py"), os.path.join(root, p), root] + rest + extra,
-                               capture_output=True, text=True)
+            # UFRONT names the C fast path (ufront), which hands over to portfolio.py when it decides nothing
+            front = os.environ.get("UFRONT")
+            cmd = ([front] if front else [sys.executable, os.path.join(HERE, "portfolio.py")]) + [os.path.join(root, p), root] + rest + extra
+            t = time.time()
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            ext = time.time() - t
             try:
                 rec = json.loads(r.stdout.strip().splitlines()[-1])
             except (IndexError, ValueError):
                 rec = {"status": "Error", "stderr": r.stderr[-500:]}
             rec["problem_rel"] = p
+            rec["wall_external"] = round(ext, 4)   # the whole run, process start and teardown included
             fo.write(json.dumps(rec) + "\n")
             fo.flush()
             done.add(p)
