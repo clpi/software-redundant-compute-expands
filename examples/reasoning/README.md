@@ -139,6 +139,38 @@ E run solved SYO038-1.003.004 in 27 s, and E timed out on it both in the run alo
 Native's lemma library and hints were fit on the training half. Receipts:
 `reasoning/receipts-terms/v10-union`.
 
+Union v11 (`union/ufront.c`, the entry point; it hands over to `union/portfolio.py`):
+
+- Fast path in C. The native prover runs alone for 0.1 s. If it proves the problem and `union/cchk.c`
+  accepts the proof, that is the answer: one process, one core, the native prover's memory, no
+  Python start (GRP001-1: 19 ms and 2.8 MB end to end, driver included). `cchk.c` is a C port of
+  `check_hyp.py` for native proofs. It never accepts what `check_hyp.py` rejects
+  (`tests/cchk_cross.py`: 176 native proofs and 687 tampered copies, every verdict the same); what it
+  does not handle, or rejects, goes to `check_hyp.py`. In every other case the full portfolio runs with
+  every solver from the start, so the problems solved are the portfolio's.
+- Z3 as axiom selection (`union/z3core.py`). Z3's unsat core names the clauses its refutation needs;
+  Vampire proves the problem from those clauses, and that proof is replayed and checked against the
+  whole problem like any other. Z3's own verdict is never trusted. It solves HWV004-1, which none of
+  native, Vampire or E solves alone in 30 s (Z3 core 13 s, Vampire on the core 0.4 s, replay 5 s,
+  checked). It starts 1 s after the others, since it pays off only on hard problems.
+- Replay without search. Most steps of a Vampire or E proof are one resolution, superposition or
+  equality resolution, or a short rewrite chain. `replay.py` tries the named literals and positions
+  of the parents first (at most 4 ms a step) and emits the inference itself, which `check_hyp.py`
+  repeats with no search (new rule `chain` for up to three in one step; `tests/chain_rule.py`). Only
+  what it cannot match goes to the native prover as an `ext` step. On all 789 saved Vampire and E
+  proofs: every one still checks, and the steps that need the prover's search fall from 23,581 to
+  3,970.
+- `portfolio.py`: checks run in a pre-loaded checker process (`union/zygote.py`), each solver gets the
+  full limit from its own start, and `run.py` records the whole run's external wall time.
+- Baselines: `bench/tosmt_eq.py` turns these problems into SMT-LIB for Z3 and cvc5 (every symbol gets
+  a `t_` prefix: a TPTP symbol named `not` or `or` made cvc5 refuse the file).
+
+The full rerun of all 450 against Vampire, E, Z3 and cvc5 is in progress; its numbers go here when it
+ends.
+
+build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c`.
+run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
+
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
 
 254 TPTP v9.0.0 problems of class CNF_UNS_EPR_NEQ_HRN, 30 s wall limit, three runs in parallel

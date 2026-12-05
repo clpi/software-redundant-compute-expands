@@ -44,6 +44,7 @@ def main():
         return 0
     d = tempfile.mkdtemp()
     open(os.path.join(d, "t.p"), "w").write(PROBLEM)
+    replay.DIRECT_BUDGET = 0   # these cases are about the ext rule: no direct steps (tests/chain_rule.py has those)
     proof = replay.replay(os.path.join(d, "t.p"), d, E_OUT, HYPER, 5)
     ext = [i for i, s in enumerate(proof) if s.get("rule") == "ext"]
     sym = next(i for i in ext if proof[i]["sk"])

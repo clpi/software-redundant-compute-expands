@@ -11,6 +11,7 @@ paths = {os.path.basename(p)[:-2]: p for p in open(plist).read().split()}
 def parents(st):
     f = st.get("from")
     if f is None: return []
+    if st.get("rule") in ("ext", "chain", "split"): return list(f)   # replayed steps name all their parents
     if st.get("rule") == "sup": return [f[0], f[1]]
     if st.get("rule") == "eqres": return [f[0]]
     return [f[0], f[1]]

@@ -118,7 +118,8 @@ def solve(solver, prob, root, limit):
         keep(rec, out)
     elif solver in ("z3", "cvc5"):
         smt = tempfile.mktemp(suffix=".smt2")
-        open(smt, "w").write(subprocess.run([sys.executable, os.path.join(HERE, "tosmt.py"), path, root], capture_output=True, text=True, check=True).stdout)
+        conv = "tosmt_eq.py" if os.environ.get("SMT_CONV") == "eq" else "tosmt.py"
+        open(smt, "w").write(subprocess.run([sys.executable, os.path.join(HERE, conv), path, root] + (["--plain"] if conv == "tosmt_eq.py" else []), capture_output=True, text=True, check=True).stdout)
         cmd = ["z3", f"-T:{limit}", smt] if solver == "z3" else ["timeout", str(limit), sys.executable, os.path.join(HERE, "cvc5run.py"), smt, str(limit)]
         out, wall, to, rss = run(cmd, limit, env)
         w = out.strip().splitlines()
