@@ -2,7 +2,9 @@
 
 A native proof goes to its own checker. A Vampire or E proof is replayed step by step through the
 native prover (replay.py) and the result goes to check_hyp.py, so every proof this reports is checked
-by our own checker, whoever found it. A proof that fails replay or checking is dropped and the others
+by our own checker, whoever found it. On a problem that is not Horn, the proof is replayed in general
+clause form instead (replay_gen.py, AVATAR proofs through avatar_gen.py) and checked by check_gen.py.
+A proof that fails replay or checking is dropped and the others
 keep running. So the problems solved are at least the union of what each solver alone solves and
 replays within the limit, never fewer.
 
@@ -32,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REASON = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import replay  # noqa: E402
+import replay_gen  # noqa: E402
 import zygote  # noqa: E402
 
 ZYGOTE = None   # the pre-loaded checker process, started in main() before any thread
@@ -252,11 +255,26 @@ def main():
             ok, why, pf = check(prob, root, npf, native_checker(out), left()), "native checker", npf
         else:
             try:
-                proof = replay.replay(prob, root, out, HYPER, 5, deadline=max(deadline, time.time()) + extra)
+                try:
+                    proof = replay.replay(prob, root, out, HYPER, 5, deadline=max(deadline, time.time()) + extra)
+                    gen = False
+                except SyntaxError as e:
+                    if "non-Horn" not in str(e):
+                        raise
+                    # a problem outside Horn form: the proof is replayed in general clause form,
+                    # step by step from the solver's own derivation, and checked by check_gen.py
+                    proof = replay_gen.replay_gen(prob, root, out, deadline=max(deadline, time.time()) + extra)
+                    gen = True
                 json.dump(proof, open(pf, "w"))
-                ok, why = check(prob, root, pf, timeout=left()), "replay checked"
-                info["replayed_steps"] = count(proof, "ext")
+                ok = check(prob, root, pf, "check_gen.py" if gen else "check_hyp.py", timeout=left())
+                why = "general replay checked" if gen else "replay checked"
+                # general replay: every inference repeated, a chain step counted by what it holds
+                info["replayed_steps"] = (sum(len(x["chain"]) if isinstance(x.get("chain"), list) else 1
+                                              for x in proof if isinstance(x, dict) and "input" not in x)
+                                          if gen else count(proof, "ext"))
                 info["case_splits"] = count(proof, "split")
+                if gen:
+                    info["general_clauses"] = True
             except replay.Bad as e:
                 ok, why = False, f"replay: {e}"
             except Exception as e:   # a proof the replay cannot read is a failed replay, never a result

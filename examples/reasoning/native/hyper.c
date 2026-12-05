@@ -58,7 +58,8 @@ static int mk(int f, int n, const int *a) {
     if (NT == CT) { CT = CT ? CT * 2 : 1 << 16; T = xrealloc(T, CT * sizeof(term)); }
     if (NAR + n > CAR) { while (NAR + n > CAR) CAR = CAR ? CAR * 2 : 1 << 16; AR = xrealloc(AR, CAR * sizeof(int)); }
     int id = NT++; T[id].f = f; T[id].n = n; T[id].a0 = (int)NAR; memcpy(AR + NAR, a, n * sizeof(int)); NAR += n;
-    int w = 1, gr = f >= 0, vo = f < 0; for (int i = 0; i < n; i++) { w += T[a[i]].w; gr &= T[a[i]].gr; vo += T[a[i]].vo; } T[id].w = w; T[id].gr = gr; T[id].vo = vo;
+    int w = 1, gr = f >= 0, vo = f < 0;
+    for (int i = 0; i < n; i++) { w += T[a[i]].w; gr &= T[a[i]].gr; vo += T[a[i]].vo; } T[id].w = w; T[id].gr = gr; T[id].vo = vo;
     TH[h] = id; THN++;
     if (THN * 2 > THC) {
         long nc = THC * 2; int *nt = xmalloc(nc * sizeof(int)); for (long i = 0; i < nc; i++) nt[i] = -1;
@@ -335,6 +336,10 @@ static void magic_transform(void) {
 
 /* ---------------- given-clause loop */
 static long AGE, KEPTN, GIVEN, GENERATED, SUBS_FWD, SUBS_BWD;
+/* search counts (HYPER_STATS): subsumption tests (one per candidate pair after the index), genuine
+   backtracks inside them (a literal matched, the rest then failed), and inference unification attempts */
+static long NSUBS, NSUBBT, NUNI;
+#define UNI(...) (NUNI++, unify(__VA_ARGS__))   /* counts the res engine's inference unifications only (HYPER_STATS) */
 static int REF_RULE = -1, REF_PAR[MAXB];
 static int *HW, *HA; static long NHW, NHA, CHW, CHA;   /* heaps by weight and by age */
 static int lessw(int a, int b) { return U[a].w < U[b].w || (U[a].w == U[b].w && U[a].age < U[b].age); }
@@ -357,7 +362,7 @@ static char *SEEN; static long CSEEN;
 static int seen(int a) { if (a >= CSEEN) { long n = CSEEN ? CSEEN : 1 << 16; while (n <= a) n *= 2; SEEN = xrealloc(SEEN, n); memset(SEEN + CSEEN, 0, n - CSEEN); CSEEN = n; } return SEEN[a]; }
 static int subsumed(int a) {   /* forward: a live active unit matches onto a */
     flatten(a); NCAND = 0; dt_gen(&ACT, 0, 0);
-    for (long i = 0; i < NCAND; i++) { int c = CAND[i]; if (U[c].st == 2) continue; int m = NTR; int ok = match(U[c].atom, a); undo_to(m); if (ok) return 1; }
+    for (long i = 0; i < NCAND; i++) { int c = CAND[i]; if (U[c].st == 2) continue; NSUBS++; int m = NTR; int ok = match(U[c].atom, a); undo_to(m); if (ok) return 1; }
     return 0;
 }
 static int CH[MAXB];
@@ -498,7 +503,7 @@ static int kbo(int s, int t) {
     if (r == KLT) return le ? KLT : KINC;
     return r;
 }
-typedef struct { int head, nb, b0, w, w2, p1, p2, lit, src, pp0, plen; long age; char st, eh, kind, dir, sos, sim, hnt; uint64_t eb; } clause;   /* src: problem clause for an input; kind 0 resolution, 1 superposition (dir, path), 2 equality resolution */
+typedef struct { int head, nb, b0, w, w2, sw, p1, p2, lit, src, pp0, plen; long age; char st, eh, kind, dir, sos, sim, hnt; uint64_t eb; } clause;   /* src: problem clause for an input; kind 0 resolution, 1 superposition (dir, path), 2 equality resolution */
 static clause *C; static int NC, CC;
 static int FW = 2, VW = 1, LP = 0; static double HM = 1.0;   /* clause weight: symbols FW, variables VW, head times HM, LP per body literal */
 /* goal-relative weight (--gw G): a symbol that occurs in a goal clause of the input weighs G instead of FW */
@@ -600,11 +605,12 @@ static int sub_body(int s, int k, int d, uint64_t used) {   /* multiset: distinc
     int a = LIT(s, k);
     for (int j = 0; j < C[d].nb; j++) { if (used >> j & 1) continue; int b = LIT(d, j); if (T[b].f != T[a].f || T[b].w < T[a].w) continue;
         for (int sw = 0; sw < (T[a].f == EQ ? 2 : 1); sw++) {
-            int m = NTR; if (match(a, sw ? swap_eq(b) : b) && sub_body(s, k + 1, d, used | 1ULL << j)) { undo_to(m); return 1; } undo_to(m); } }
+            int m = NTR; if (match(a, sw ? swap_eq(b) : b)) { if (sub_body(s, k + 1, d, used | 1ULL << j)) { undo_to(m); return 1; } NSUBBT++; } undo_to(m); } }
     return 0;
 }
 static int subsumes(int s, int d) {
-    if (C[s].nb > C[d].nb || C[s].w > C[d].w) return 0;   /* an instance is never lighter */
+    if (C[s].nb > C[d].nb || C[s].sw > C[d].sw) return 0;   /* an instance is never lighter */
+    NSUBS++;
     if ((C[s].head >= 0) != 0 && C[d].head < 0) return 0;
     if (C[s].head < 0) { int m = NTR; int ok = sub_body(s, 0, d, 0); undo_to(m); return ok; }
     for (int sw = 0; sw < (T[C[s].head].f == EQ ? 2 : 1); sw++) {
@@ -615,10 +621,10 @@ static int csubsumed(int d) {
     if (C[d].head >= 0)
         for (int sw = 0; sw < (T[C[d].head].f == EQ ? 2 : 1); sw++) { int h = sw ? swap_eq(C[d].head) : C[d].head;
             flatten(h);
-            NCAND = 0; dt_gen(&SU, 0, 0); for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s != d && C[s].st == 1) { int m = NTR; int ok = match(C[s].head, h); undo_to(m); if (ok) return 1; } } }
+            NCAND = 0; dt_gen(&SU, 0, 0); for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s != d && C[s].st == 1) { NSUBS++; int m = NTR; int ok = match(C[s].head, h); undo_to(m); if (ok) return 1; } } }
     /* clauses with a body are indexed by their heaviest body literal, which must match one of d's */
     for (int j = 0; j < C[d].nb; j++) for (int sw = 0; sw < (T[LIT(d, j)].f == EQ ? 2 : 1); sw++) { flatten(sw ? swap_eq(LIT(d, j)) : LIT(d, j)); NCAND = 0; dt_gen(&SG, 0, 0);
-        for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s == d || C[s].st != 1 || C[s].nb > C[d].nb || C[s].w > C[d].w) continue; if (subsumes(s, d)) return 1; } }
+        for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s == d || C[s].st != 1 || C[s].nb > C[d].nb || C[s].sw > C[d].sw) continue; if (subsumes(s, d)) return 1; } }
     return 0;
 }
 /* equality subsumption: an active unit l = r makes s = t redundant when s and t differ at one
@@ -626,7 +632,7 @@ static int csubsumed(int d) {
 static int eq_pair_known(int a, int b) {
     int e2[2] = { a, b }; int e = mk(EQ, 2, e2);
     for (int sw = 0; sw < 2; sw++) { int q = sw ? swap_eq(e) : e; flatten(q); NCAND = 0; dt_gen(&SU, 0, 0);
-        for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (C[s].st != 1 || T[C[s].head].f != EQ) continue; int m = NTR; int ok = match(C[s].head, q); undo_to(m); if (ok) return 1; } }
+        for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (C[s].st != 1 || T[C[s].head].f != EQ) continue; NSUBS++; int m = NTR; int ok = match(C[s].head, q); undo_to(m); if (ok) return 1; } }
     return 0;
 }
 static int esubsumed(int c) {
@@ -675,6 +681,7 @@ static int ewt(int c, const double *p) {
    priority, n non-goals first, r Refinedweight with the set of support first, R with no priority, f
    FIFO; CRSW params conj,fw,vw,maxterm,maxlit,pos and Refinedweight params fw,vw,maxterm,maxlit,pos.
    Picks go round the queues in proportion to their counts, as in E's weighted round robin. */
+static char *MNEG; static long CMNEG; static double MPEN = 3;   /* learned selection, below: clauses scored unlikely */
 typedef struct { int pr, w; long age; int c; } hent;
 static int NEHQ = 0, EHN[8], ECYC[128], NECYC; static char EHK[8]; static double EHP[8][6];
 static hent *EHH[8]; static long NEHH[8], CEHH[8];
@@ -709,9 +716,73 @@ static void eh_parse(const char *spec) {
 static void eh_keep(int c) {
     for (int q = 0; q < NEHQ; q++) { hent e; e.c = c; e.age = C[c].age; char k = EHK[q];
         e.pr = (k == 's' || k == 'r') ? !C[c].sos : k == 'n' ? C[c].head < 0 : 0;
-        e.w = k == 'f' ? 0 : ewt(c, EHP[q]); if (C[c].hnt && HINTW) e.w = e.w / HINTW + 1; ehpush(q, e); }
+        e.w = k == 'f' ? 0 : ewt(c, EHP[q]); if (C[c].hnt && HINTW) e.w = e.w / HINTW + 1;
+        if (c < CMNEG && MNEG[c] && k != 'f') e.w = (int)(e.w * MPEN) + 1;
+        ehpush(q, e); }
 }
-static void set_w(int c) {
+/* ---------------- learned clause selection (HYPER_MODEL, HYPER_DUMP), in the manner of ENIGMA:
+   a clause is described by hashed features (each literal's sign and predicate, each parent-child
+   symbol pair in its terms, its length, weight and variable count), symbols by name so a model carries
+   across problems. A linear model scores the features; a clause scored as unlikely to be in a proof
+   gets its weight multiplied by HYPER_MPEN (default 3), so it is picked later, never dropped: the
+   search stays complete, only its order changes. HYPER_DUMP writes the features of every given clause
+   and whether it was in the proof, for training. */
+#define FD (1 << 15)
+static uint64_t *SYHS; static int NSYHS;
+static uint64_t symh(int f) {
+    if (f >= NSYHS) { int n = NSYHS ? NSYHS : 256; while (n <= f) n *= 2; SYHS = xrealloc(SYHS, n * sizeof(uint64_t)); for (int i = NSYHS; i < n; i++) SYHS[i] = 0; NSYHS = n; }
+    if (!SYHS[f]) SYHS[f] = hstr(f == EQ ? "=" : SY[f].name, 0) | 1;
+    return SYHS[f];
+}
+static uint64_t fmix(uint64_t a, uint64_t b, uint64_t c) { uint64_t h = a * 0x9E3779B97F4A7C15ULL ^ b; h = (h ^ (h >> 29)) * 0xBF58476D1CE4E5B9ULL ^ c; return h ^ (h >> 32); }
+static int FEAT[4096], NFEAT;
+static void feat_add(uint64_t h) { if (NFEAT < 4096) FEAT[NFEAT++] = (int)(h & (FD - 1)); }
+static void feat_term(int t, uint64_t ph, int sign, int depth) {
+    if (ISVAR(t)) { feat_add(fmix(ph, 0x5555, sign)); return; }
+    uint64_t sh = symh(T[t].f); feat_add(fmix(ph, sh, sign));
+    if (depth < 12) for (int i = 0; i < T[t].n; i++) feat_term(ARG(t, i), sh, sign, depth + 1);
+}
+static void feat_clause(int c) {
+    NFEAT = 0; clause *x = &C[c]; int nv = 0;
+    for (int i = -1; i < x->nb; i++) { int a = i < 0 ? x->head : LIT(c, i); if (a < 0) continue; int sign = i < 0 ? 1 : 2;
+        uint64_t ph = symh(T[a].f); feat_add(fmix(0, ph, sign)); for (int k = 0; k < T[a].n; k++) feat_term(ARG(a, k), ph, sign, 1); nv += T[a].vo; }
+    int lw = 0; for (int w = x->sw; w > 1 && lw < 15; w >>= 1) lw++;   /* the unpenalized weight: the same feature with or without a model */
+    feat_add(fmix(0xA1, x->nb < 7 ? x->nb : 7, x->head >= 0)); feat_add(fmix(0xA2, lw, 0)); feat_add(fmix(0xA3, nv < 7 ? nv : 7, 0));
+}
+static float *MODELW; static float MODELB; static int MODEL_ON = -1;
+static void model_load(void) {
+    MODEL_ON = 0; const char *p = getenv("HYPER_MODEL"); if (!p || !*p) return;
+    FILE *f = fopen(p, "r"); if (!f) return;
+    MODELW = xmalloc(FD * sizeof(float)); for (int i = 0; i < FD; i++) MODELW[i] = 0;
+    if (fscanf(f, "%f", &MODELB) != 1) { fclose(f); return; }
+    int i; float w; while (fscanf(f, "%d %f", &i, &w) == 2) if (i >= 0 && i < FD) MODELW[i] = w;
+    fclose(f); MODEL_ON = 1;
+    const char *m = getenv("HYPER_MPEN"); if (m) MPEN = atof(m);
+}
+static void model_apply(int c) {
+    if (MODEL_ON < 0) model_load();
+    if (c >= CMNEG) { long n = CMNEG ? CMNEG : 4096; while (n <= c) n *= 2; MNEG = xrealloc(MNEG, n); memset(MNEG + CMNEG, 0, n - CMNEG); CMNEG = n; }
+    MNEG[c] = 0;
+    if (!MODEL_ON) return;
+    feat_clause(c); float sc = MODELB; for (int i = 0; i < NFEAT; i++) sc += MODELW[FEAT[i]];
+    if (sc < 0) { MNEG[c] = 1; C[c].w = (int)(C[c].w * MPEN) + 1; C[c].w2 = (int)(C[c].w2 * MPEN) + 1; }
+}
+static char *GVN; static long CGVN;
+static void mark_given(int c) { if (c >= CGVN) { long n = CGVN ? CGVN : 4096; while (n <= c) n *= 2; GVN = xrealloc(GVN, n); memset(GVN + CGVN, 0, n - CGVN); CGVN = n; } GVN[c] = 1; }
+static void put_term(FILE *f, int t);
+static void dump_given(const char *inproof) {
+    const char *p = getenv("HYPER_DUMP"); if (!p || !*p) return;
+    FILE *f = fopen(p, "a"); if (!f) return;
+    for (int c = 0; c < NC; c++) { if (c >= CGVN || !GVN[c]) continue;
+        fprintf(f, "%d\t", inproof ? inproof[c] : 0);
+        if (C[c].head >= 0) put_term(f, C[c].head); else fputs("null", f); fputs("\t[", f);
+        for (int i = 0; i < C[c].nb; i++) { if (i) fputc(',', f); put_term(f, LIT(c, i)); } fputs("]\t", f);
+        feat_clause(c); for (int i = 0; i < NFEAT; i++) fprintf(f, "%s%d", i ? " " : "", FEAT[i]); fputc('\n', f); }
+    fclose(f);
+}
+static void set_w0(int c);
+static void set_w(int c) { set_w0(c); C[c].sw = C[c].w; model_apply(c); }   /* sw: the weight before any selection penalty or bonus, for the filters that compare weights */
+static void set_w0(int c) {
     clause *x = &C[c]; int h = x->head, nb = x->nb; const int *b = CB + x->b0;
     if (EW1 || EW2) { if (EW1) x->w = ewt(c, EP1); else { x->w = h >= 0 ? (int)(HM * lwt(h)) : 0; for (int i = 0; i < nb; i++) x->w += lwt(b[i]); x->w += LP * nb; }
         x->w2 = 0; if (W2ON) { if (EW2) x->w2 = ewt(c, EP2); else { x->w2 = h >= 0 ? (int)(HM * lwt2(h)) : 0; for (int i = 0; i < nb; i++) x->w2 += lwt2(b[i]); x->w2 += LP * nb; } }
@@ -935,7 +1006,7 @@ static void finish(int c) {
         if (C[c].head < 0 && C[c].nb == 0) { RREF = c; return; }
     }
     if (USIMP) { int c3 = simplify_lits(c); if (c3 < 0) return; if (c3 != c) { c = c3; C[c].st = 0; if (C[c].head < 0 && C[c].nb == 0) { RREF = c; return; } } }
-    if (MAXW && C[c].w > MAXW) { DROPPED = 1; return; }
+    if (MAXW && C[c].sw > MAXW) { DROPPED = 1; return; }
     if (csubsumed(c)) { SUBS_FWD++; return; }
     if (HAS_EQ && ESUB && esubsumed(c)) { SUBS_FWD++; return; }
     if (HINTW && hint_match(c)) { C[c].hnt = 1; C[c].w = C[c].w / HINTW + 1; C[c].w2 = C[c].w2 / HINTW + 1; }
@@ -943,7 +1014,7 @@ static void finish(int c) {
     /* a positive unit that unifies with a one-literal goal refutes at once */
     if (C[c].head >= 0 && C[c].nb == 0)
         for (int i = 0; i < NGOAL1 && RREF < 0; i++) { int g = GOAL1[i]; int m = NTR;
-            if (unify(C[c].head, 4, LIT(g, 0), 5)) { int e = new_clause(-1, 0, NULL, NULL, 0, c, g, 0, -1); if (e >= 0) RREF = e; }
+            if (UNI(C[c].head, 4, LIT(g, 0), 5)) { int e = new_clause(-1, 0, NULL, NULL, 0, c, g, 0, -1); if (e >= 0) RREF = e; }
             undo_to(m); }
 }
 /* backward demodulation: active clauses with an instance of l are retired and come back rewritten */
@@ -977,7 +1048,7 @@ static void eq_give(int g) {
             long n = NCAND; int *cs = xmalloc((n + 1) * sizeof(int)); memcpy(cs, CAND, n * sizeof(int));
             for (long i = 0; i < n && RREF < 0; i++) { spos *q = &SP[cs[i]]; if (C[q->c].st != 1) continue;
                 int sub = sub_at(lit_of(q->c, q->slot), PB + q->pp0, q->plen);
-                int m = NTR; if (unify(l, 1, sub, 2) && sup_ok(g, d, cs[i])) superpose(g, d, cs[i]); undo_to(m); }
+                int m = NTR; if (UNI(l, 1, sub, 2) && sup_ok(g, d, cs[i])) superpose(g, d, cs[i]); undo_to(m); }
             free(cs);
         }
     /* from active equations into g's positions */
@@ -986,12 +1057,12 @@ static void eq_give(int g) {
         flatten(sub); NCAND = 0; dt_unif(&RHE, 0, 0);
         long n = NCAND; int *cs = xmalloc((n + 1) * sizeof(int)); memcpy(cs, CAND, n * sizeof(int));
         for (long i = 0; i < n && RREF < 0; i++) { int fc = cs[i] / 2, d = cs[i] % 2; if (fc == g || C[fc].st != 1) continue;
-            int m = NTR; if (unify(ARG(C[fc].head, d), 1, sub, 2) && sup_ok(fc, d, rec)) superpose(fc, d, rec); undo_to(m); }
+            int m = NTR; if (UNI(ARG(C[fc].head, d), 1, sub, 2) && sup_ok(fc, d, rec)) superpose(fc, d, rec); undo_to(m); }
         free(cs);
     }
     /* equality resolution on g's eligible negative equations */
     for (int k = 0; k < C[g].nb && RREF < 0; k++) if ((C[g].eb >> k & 1) && T[LIT(g, k)].f == EQ) {
-        int a = LIT(g, k); int m = NTR; if (unify(ARG(a, 0), 1, ARG(a, 1), 1)) eq_resolve(g, k); undo_to(m);
+        int a = LIT(g, k); int m = NTR; if (UNI(ARG(a, 0), 1, ARG(a, 1), 1)) eq_resolve(g, k); undo_to(m);
     }
 }
 static void res_give(int g) {
@@ -1001,7 +1072,7 @@ static void res_give(int g) {
     eligible(g);
     /* backward subsumption among active clauses */
     if (C[g].head >= 0) for (int sw = 0; sw < (T[C[g].head].f == EQ ? 2 : 1); sw++) { flatten(sw ? swap_eq(C[g].head) : C[g].head); NCAND = 0; dt_inst(&SH, 0, 0); if (!C[g].nb) dt_inst(&SU, 0, 0); for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s != g && C[s].st == 1 && subsumes(g, s)) { C[s].st = 2; SUBS_BWD++; } } }
-    C[g].st = 1; GIVEN++;
+    C[g].st = 1; GIVEN++; mark_given(g);
     if (C[g].head >= 0) dt_insert(C[g].nb ? &SH : &SU, C[g].head, g);   /* SH serves backward subsumption */
     if (C[g].nb) { int key = 0; for (int k = 1; k < C[g].nb; k++) if (T[LIT(g, k)].w > T[LIT(g, key)].w) key = k; dt_insert(&SG, LIT(g, key), g); }
     if (C[g].eh) dt_insert(&RH, C[g].head, g);
@@ -1010,14 +1081,14 @@ static void res_give(int g) {
     for (int k = 0; k < C[g].nb && RREF < 0; k++) if (C[g].eb >> k & 1) {
         flatten(LIT(g, k)); NCAND = 0; dt_unif(&RH, 0, 0);
         long n = NCAND; int *cs = xmalloc((n + 1) * sizeof(int)); memcpy(cs, CAND, n * sizeof(int));
-        for (long i = 0; i < n && RREF < 0; i++) { int h = cs[i]; if (C[h].st != 1) continue; int m = NTR; if (unify(C[h].head, 1, LIT(g, k), 2)) resolvent(h, g, k); undo_to(m); if (C[g].st != 1) break; }
+        for (long i = 0; i < n && RREF < 0; i++) { int h = cs[i]; if (C[h].st != 1) continue; int m = NTR; if (UNI(C[h].head, 1, LIT(g, k), 2)) resolvent(h, g, k); undo_to(m); if (C[g].st != 1) break; }
         free(cs);
     }
     /* g's eligible head against active eligible body literals */
     if (C[g].eh && RREF < 0) {
         flatten(C[g].head); NCAND = 0; dt_unif(&RB, 0, 0);
         long n = NCAND; int *cs = xmalloc((n + 1) * sizeof(int)); memcpy(cs, CAND, n * sizeof(int));
-        for (long i = 0; i < n && RREF < 0; i++) { int b = cs[i] / 64, k = cs[i] % 64; if (C[b].st != 1 || b == g) continue; int m = NTR; if (unify(C[g].head, 1, LIT(b, k), 2)) resolvent(g, b, k); undo_to(m); }
+        for (long i = 0; i < n && RREF < 0; i++) { int b = cs[i] / 64, k = cs[i] % 64; if (C[b].st != 1 || b == g) continue; int m = NTR; if (UNI(C[g].head, 1, LIT(b, k), 2)) resolvent(g, b, k); undo_to(m); }
         free(cs);
     }
     if (HAS_EQ && RREF < 0 && C[g].st == 1) eq_give(g);
@@ -1541,10 +1612,12 @@ static int attempt_inner(double limit, int ratio, const char *base, const char *
             printf("%% SZS status Unsatisfiable for %s\n", base);
             FILE *o = pj ? fopen(pj, "w") : NULL; if (pj && !o) die("cannot write proof");
             long ps = res_proof(o); if (o) fclose(o);
+            dump_given(CNEED);
             printf("%% engine res\n%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld\n", secs, GIVEN, KEPTN, GENERATED, ps);
-            if (getenv("HYPER_STATS")) { long act = 0, actnu = 0; for (int i = 0; i < NC; i++) if (C[i].st == 1) { act++; actnu += C[i].nb > 0; } printf("%% stats sup %ld eqres %ld other %ld active %ld active_nonunit %ld fwdsub %ld bwdsub %ld\n", NSUPC, NEQRC, GENERATED - NSUPC - NEQRC, act, actnu, SUBS_FWD, SUBS_BWD); }
+            if (getenv("HYPER_STATS")) { long act = 0, actnu = 0; for (int i = 0; i < NC; i++) if (C[i].st == 1) { act++; actnu += C[i].nb > 0; } printf("%% stats sup %ld eqres %ld other %ld active %ld active_nonunit %ld fwdsub %ld bwdsub %ld subtests %ld subbacktracks %ld unify %ld\n", NSUPC, NEQRC, GENERATED - NSUPC - NEQRC, act, actnu, SUBS_FWD, SUBS_BWD, NSUBS, NSUBBT, NUNI); }
         } else if (loud && st < 0 && !HAS_EQ && EP_NR0 < 0 && !SINEOFF) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
         else if (loud && st == 0) printf("%% SZS status Timeout for %s\n%% secs %.4f given %ld kept %ld generated %ld\n", base, secs, GIVEN, KEPTN, GENERATED);
+        if (st <= 0) dump_given(NULL);
         return st;
     }
     for (int r = 0; r < NR && REF_RULE < 0; r++) if (R[r].nb == 0 && R[r].head >= 0) { int a = inst(R[r].head, 0, NULL); if (!seen(a)) add_unit(a, r, 0, NULL); }

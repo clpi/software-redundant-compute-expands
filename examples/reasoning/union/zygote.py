@@ -18,7 +18,7 @@ import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REASON = os.path.dirname(HERE)
-CHECKERS = ("check_hyp.py", "check.py", "check_res.py")
+CHECKERS = ("check_hyp.py", "check.py", "check_res.py", "check_gen.py")
 
 
 class Zygote:
