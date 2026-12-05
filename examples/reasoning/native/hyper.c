@@ -209,6 +209,8 @@ typedef struct { int atom, rule, np, par0, w; long age; char st; } unit;   /* st
 static unit *U; static int NU, CU;
 static int *PAR; static long NPAR, CPAR;
 static dtree KEPT, ACT;
+static char *SINEOFF;   /* --sine: input clauses left out of this attempt */
+static int SINE_N;      /* rules the mask covers; rules added later (magic sets) are kept */
 static int OUT_OF_CLASS, MAGIC, RES, SINGLE, MAXW, DROPPED, EQ = -1, HAS_EQ, SCHED_RATIO = 5, SELMODE;   /* DROPPED: the weight bound discarded a clause, so saturation proves nothing */ static const char *WHY = "";
 
 /* ---------------- TPTP CNF reader with nested terms */
@@ -1169,7 +1171,7 @@ static int res_run(double ratio) {
     if (GW || W2ON || EW1 || EW2 || NEHQ) { GSYM = xmalloc(NSY + 1); memset(GSYM, 0, NSY + 1); for (int r = 0; r < NR; r++) if (R[r].head < 0 || (SOSM && R[r].conj)) { for (int i = 0; i < R[r].nb; i++) gmark(R[r].body[i]); if (R[r].head >= 0) gmark(R[r].head); } }
     NGTV = 0; if (GTW) { for (int r = 0; r < NR; r++) if (R[r].head < 0 || (SOSM && R[r].conj)) { for (int i = 0; i < R[r].nb; i++) for (int k = 0; k < T[R[r].body[i]].n; k++) gt_add(ARG(R[r].body[i], k)); if (R[r].head >= 0) for (int k = 0; k < T[R[r].head].n; k++) gt_add(ARG(R[r].head, k)); }
         qsort(GTV, NGTV, sizeof(int), icmp); }
-    for (int r = 0; r < NR && RREF < 0; r++) { int banks[MAXB]; for (int i = 0; i < R[r].nb; i++) banks[i] = 0; int c = new_clause(R[r].head, 0, R[r].body, banks, R[r].nb, -1, -1, -1, r); if (c >= 0) keep_clause(c); }
+    for (int r = 0; r < NR && RREF < 0; r++) { if (SINEOFF && r < SINE_N && SINEOFF[r]) continue; int banks[MAXB]; for (int i = 0; i < R[r].nb; i++) banks[i] = 0; int c = new_clause(R[r].head, 0, R[r].body, banks, R[r].nb, -1, -1, -1, r); if (c >= 0) keep_clause(c); }
     long picks = 0;
     int ninput = NC;
     hints_on();
@@ -1256,10 +1258,10 @@ static void put_unfold(FILE *f) {
     if (!NDEF) return;
     fputs(",\"unfold\":[", f); for (int i = 0; i < NDEF; i++) { if (i) fputc(',', f); fputc('[', f); put_str(f, SY[DEFNAME[i]].name); fprintf(f, ",%d]", DEFDIR[i]); } fputc(']', f);
 }
-static void tgt_on(void); static void tgt_off(void); static int ep_on(void); static void ep_off(void); static int EPM; static void lem_on(void); static void lem_off(void);
+static void tgt_on(void); static void tgt_off(void); static int ep_on(void); static void ep_off(void); static int EPM; static int sine_on(void); static void sine_off(void); static double SINET; static int SINED; static void lem_on(void); static void lem_off(void);
 static int attempt(double limit, int ratio, const char *base, const char *pj, int loud) {
-    lem_on(); tgt_on(); int ep = ep_on(); int st = attempt_inner(limit, ratio, base, pj, loud); int eq = HAS_EQ || ep; ep_off(); tgt_off(); lem_off();
-    if (st < 0 && eq) { if (loud) printf("%% SZS status GaveUp for %s\n%% reason saturated without a refutation, which proves nothing with equality\n", base); return 0; }
+    lem_on(); tgt_on(); int ep = ep_on(); int sn = sine_on(); int st = attempt_inner(limit, ratio, base, pj, loud); int eq = HAS_EQ || ep || sn; sine_off(); ep_off(); tgt_off(); lem_off();
+    if (st < 0 && eq) { if (loud) printf("%% SZS status GaveUp for %s\n%% reason saturated without a refutation, which proves nothing with equality or with clauses left out\n", base); return 0; }
     return st;
 }
 /* ---------------- a lemma library learned from earlier proofs (--lib FILE, --lem K).
@@ -1479,9 +1481,59 @@ static void ep_off(void) {
     for (int r = 0; r < NR; r++) { R[r].head = EP_OLD[k++]; for (int i = 0; i < R[r].nb; i++) R[r].body[i] = EP_OLD[k++]; }
     HAS_EQ = EP_EQ0; EP_NR0 = -1;
 }
+/* ---------------- axiom selection (--sine T [D]), after Hoder and Voronkov's SInE as Vampire uses it.
+   A symbol's generality is the number of input clauses it occurs in. A clause is triggered by one of
+   its symbols s when generality(s) <= T times the smallest generality among the clause's symbols.
+   Starting from the symbols of the goal clauses (no head, or a negated conjecture), each round adds
+   the clauses triggered by symbols reached so far, and their symbols, for D rounds (0: until no
+   change). The attempt keeps only the selected clauses and the generated ones ($ep_, $tgt_, $lem_).
+   A refutation from a subset is a refutation of the whole, so the checker needs nothing new; a
+   saturated search proves nothing. */
+static void sine_syms(int t, int *buf, int *n, int cap) {
+    if (ISVAR(t)) return; int f = T[t].f;
+    if (f != EQ && f != EQP) { int seen = 0; for (int i = 0; i < *n; i++) if (buf[i] == f) { seen = 1; break; } if (!seen && *n < cap) buf[(*n)++] = f; }
+    for (int i = 0; i < T[t].n; i++) sine_syms(ARG(t, i), buf, n, cap);
+}
+static int sine_rsyms(int r, int *buf, int cap) {
+    int n = 0; if (R[r].head >= 0) sine_syms(R[r].head, buf, &n, cap); for (int i = 0; i < R[r].nb; i++) sine_syms(R[r].body[i], buf, &n, cap); return n;
+}
+static int sine_on(void) {
+    if (SINET <= 0 || !RES) return 0;
+    int *occ = calloc(NSY + 1, sizeof(int)), sy[512]; char *reached = calloc(NSY + 1, 1), *fresh = calloc(NSY + 1, 1);
+    SINEOFF = malloc(NR + 1); SINE_N = NR;
+    for (int r = 0; r < NR; r++) { int n = sine_rsyms(r, sy, 512); for (int i = 0; i < n; i++) occ[sy[i]]++; }
+    for (int r = 0; r < NR; r++) {
+        const char *nm = SY[R[r].name].name; int gen = !strncmp(nm, "$ep_", 4) || !strncmp(nm, "$tgt_", 5) || !strncmp(nm, "$lem_", 5);
+        int goal = R[r].head < 0 || R[r].conj; SINEOFF[r] = !(goal || gen);
+        if (goal) { int n = sine_rsyms(r, sy, 512); for (int i = 0; i < n; i++) if (!reached[sy[i]]) { reached[sy[i]] = 1; fresh[sy[i]] = 1; } }
+    }
+    for (int round = 0; SINED <= 0 || round < SINED; round++) {
+        char *next = calloc(NSY + 1, 1); int added = 0;
+        for (int r = 0; r < NR; r++) {
+            if (!SINEOFF[r]) continue; int n = sine_rsyms(r, sy, 512); if (!n) continue;
+            int mn = occ[sy[0]]; for (int i = 1; i < n; i++) if (occ[sy[i]] < mn) mn = occ[sy[i]];
+            int trig = 0; for (int i = 0; i < n && !trig; i++) trig = fresh[sy[i]] && occ[sy[i]] <= SINET * mn;
+            if (!trig) continue; SINEOFF[r] = 0; added++;
+            for (int i = 0; i < n; i++) if (!reached[sy[i]]) { reached[sy[i]] = 1; next[sy[i]] = 1; }
+        }
+        free(fresh); fresh = next; if (!added) break;
+    }
+    int nsel = 0; for (int r = 0; r < NR; r++) nsel += !SINEOFF[r];
+    free(occ); free(reached); free(fresh);
+    if (nsel == NR) { free(SINEOFF); SINEOFF = NULL; return 0; }   /* nothing left out: an ordinary attempt */
+    return 1;
+}
+static void sine_off(void) { free(SINEOFF); SINEOFF = NULL; }
 static int attempt_inner(double limit, int ratio, const char *base, const char *pj, int loud) {
     DEADLINE = now_s() + limit;
-    if (MAGIC) magic_transform();
+    if (MAGIC && !RES) {   /* magic sets serve the hyperresolution engine; resolution proofs cite the original rules */
+        magic_transform();
+        if (SINEOFF) {   /* the transform rebuilds the rules: carry each one's selection over from the rule it came from */
+            char *m = malloc(NR + 1);
+            for (int r = 0; r < NR; r++) m[r] = R[r].orig >= 0 && R[r].orig < SINE_N ? SINEOFF[R[r].orig] : 0;
+            free(SINEOFF); SINEOFF = m; SINE_N = NR;
+        }
+    }
     if (RES) {
         dt_init(&RH); dt_init(&RB); dt_init(&SH); dt_init(&SU); dt_init(&SG); dt_init(&RSUB); dt_init(&RHE); dt_init(&RDEM); dt_init(&RALL);
         int st = res_run(ratio); double secs = now_s() - T0;
@@ -1491,7 +1543,7 @@ static int attempt_inner(double limit, int ratio, const char *base, const char *
             long ps = res_proof(o); if (o) fclose(o);
             printf("%% engine res\n%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld\n", secs, GIVEN, KEPTN, GENERATED, ps);
             if (getenv("HYPER_STATS")) { long act = 0, actnu = 0; for (int i = 0; i < NC; i++) if (C[i].st == 1) { act++; actnu += C[i].nb > 0; } printf("%% stats sup %ld eqres %ld other %ld active %ld active_nonunit %ld fwdsub %ld bwdsub %ld\n", NSUPC, NEQRC, GENERATED - NSUPC - NEQRC, act, actnu, SUBS_FWD, SUBS_BWD); }
-        } else if (loud && st < 0 && !HAS_EQ && EP_NR0 < 0) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
+        } else if (loud && st < 0 && !HAS_EQ && EP_NR0 < 0 && !SINEOFF) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
         else if (loud && st == 0) printf("%% SZS status Timeout for %s\n%% secs %.4f given %ld kept %ld generated %ld\n", base, secs, GIVEN, KEPTN, GENERATED);
         return st;
     }
@@ -1517,7 +1569,7 @@ static int attempt_inner(double limit, int ratio, const char *base, const char *
         printf("%% engine hyper\n%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld\n", secs, GIVEN, KEPTN, GENERATED, ps);
         return 1;
     }
-    if (loud && sat && !HAS_EQ && EP_NR0 < 0) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
+    if (loud && sat && !HAS_EQ && EP_NR0 < 0 && !SINEOFF) printf("%% SZS status Satisfiable for %s\n%% secs %.4f given %ld kept %ld\n", base, secs, GIVEN, KEPTN);
     else if (loud && !sat) printf("%% SZS status Timeout for %s\n%% secs %.4f given %ld kept %ld generated %ld\n", base, secs, GIVEN, KEPTN, GENERATED);
     return sat ? -1 : 0;
 }
@@ -1584,7 +1636,7 @@ static const config *SCH = SCHED; static int NSCH = sizeof SCHED / sizeof SCHED[
 static void apply_args(const char *a) {   /* a setting is a string of the command-line options */
     char buf[512]; snprintf(buf, sizeof buf, "%s", a); char *tok[32]; int n = 0;
     for (char *t = strtok(buf, " "); t && n < 32; t = strtok(NULL, " ")) tok[n++] = t;
-    MAGIC = RES = 0; MAXW = 0; FW = 2; VW = 1; HM = 1.0; LP = 0; SELMODE = 0; GW = 0; PREC = 0; KWON = 0; W2ON = 0; SOSM = 0; SATC = 0; SIMM = 0; EW1 = EW2 = 0; GTW = 0; TGTM = 0; NEHQ = 0; ORW = ORW0; LEMK = 0; HINTW = 0; EPM = 0;
+    MAGIC = RES = 0; MAXW = 0; FW = 2; VW = 1; HM = 1.0; LP = 0; SELMODE = 0; GW = 0; PREC = 0; KWON = 0; W2ON = 0; SOSM = 0; SATC = 0; SIMM = 0; EW1 = EW2 = 0; GTW = 0; TGTM = 0; NEHQ = 0; ORW = ORW0; LEMK = 0; HINTW = 0; EPM = 0; SINET = 0; SINED = 0;
     for (int i = 0; i < n; i++) {
         if (!strcmp(tok[i], "--magic")) MAGIC = 1;
         else if (!strcmp(tok[i], "--res")) RES = 1;
@@ -1605,6 +1657,7 @@ static void apply_args(const char *a) {   /* a setting is a string of the comman
         else if (!strcmp(tok[i], "--eh") && i + 1 < n) eh_parse(tok[++i]);
         else if (!strcmp(tok[i], "--tgt") && i + 1 < n) TGTM = atoi(tok[++i]);
         else if (!strcmp(tok[i], "--ep") && i + 1 < n) EPM = atoi(tok[++i]);
+        else if (!strcmp(tok[i], "--sine") && i + 1 < n) { SINET = atof(tok[++i]); if (i + 1 < n && tok[i + 1][0] != '-') SINED = atoi(tok[++i]); }
         else if (!strcmp(tok[i], "--gt") && i + 1 < n) GTW = atoi(tok[++i]);
         else if (!strcmp(tok[i], "--ew") && i + 1 < n) { EW1 = 1; sscanf(tok[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP1, EP1 + 1, EP1 + 2, EP1 + 3, EP1 + 4, EP1 + 5); }
         else if (!strcmp(tok[i], "--ew2") && i + 1 < n) { EW2 = 1; W2ON = 1; sscanf(tok[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP2, EP2 + 1, EP2 + 2, EP2 + 3, EP2 + 4, EP2 + 5); }
@@ -1668,6 +1721,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--eh") && i + 1 < argc) eh_parse(argv[++i]);
         else if (!strcmp(argv[i], "--tgt") && i + 1 < argc) TGTM = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--ep") && i + 1 < argc) EPM = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--sine") && i + 1 < argc) { SINET = atof(argv[++i]); if (i + 1 < argc && argv[i + 1][0] != '-') SINED = atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--gt") && i + 1 < argc) GTW = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--ew") && i + 1 < argc) { EW1 = 1; sscanf(argv[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP1, EP1 + 1, EP1 + 2, EP1 + 3, EP1 + 4, EP1 + 5); }
         else if (!strcmp(argv[i], "--ew2") && i + 1 < argc) { EW2 = 1; W2ON = 1; sscanf(argv[++i], "%lf,%lf,%lf,%lf,%lf,%lf", EP2, EP2 + 1, EP2 + 2, EP2 + 3, EP2 + 4, EP2 + 5); }
