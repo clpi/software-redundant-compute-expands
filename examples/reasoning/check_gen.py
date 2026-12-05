@@ -444,7 +444,7 @@ def check_gen(cls, steps, depth=0, have=None, nest=0):
             nm = st.get("name")
             if depth > 0 or not isinstance(nm, str) or not re.fullmatch(r"[a-z][A-Za-z0-9_]*", nm) or nm in used or nm in defs:
                 return f"REJECTED: step {n}: a definition needs a new name", have
-            if not cl or syms_of(cl, set()) & set(defs):
+            if not cl or syms_of(cl, set()) & (set(defs) | {nm}):   # nor itself: P := ~P would refute anything
                 return f"REJECTED: step {n}: a definition is a clause without defined names", have
             defs[nm] = cl
             used.add(nm)

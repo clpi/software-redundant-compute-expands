@@ -117,6 +117,11 @@ CASES = [
         step("k1", [lit(True, ["sp1"]), lit(False, ["p", V(0)])], rule="comp", name="sp1")], False),
     ("definition reusing a problem symbol", [
         step("d1", [lit(True, ["q", V(0)])], rule="define", name="p")], False),
+    ("self-referential definition (P := ~P)", [
+        step("d1", [lit(False, ["sp1"])], rule="define", name="sp1"),
+        step("k1", [lit(False, ["sp1"])], rule="comp", name="sp1"),
+        step("k2", [lit(True, ["sp1"])], rule="comp", name="sp1"),
+        step("e", [], rule="res", **{"from": ["k1", 0, "k2", 0]})], False),
     ("definition twice", [
         step("d1", [lit(True, ["q", V(0)])], rule="define", name="sp1"),
         step("d2", [lit(True, ["p", V(0)])], rule="define", name="sp1")], False),
