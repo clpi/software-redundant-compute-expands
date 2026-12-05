@@ -8,9 +8,12 @@ by check_hyp.py. So the native prover also learns from problems only Vampire or 
 failed search there, labelled by their proof.
 
 usage:
-  enigma.py train MODEL_OUT DUMP_DIR PROOF_DIR [--l2 X] [--epochs N]
+  enigma.py train MODEL_OUT DUMP_DIR PROOF_DIR [--l2 X] [--epochs N] [--dump-labels]
      DUMP_DIR: one NAME.tsv per problem (HYPER_DUMP output: label, head, body, features)
-     PROOF_DIR: NAME.json checked proofs (native or replayed), optional per problem
+     PROOF_DIR: NAME.json checked proofs (native or replayed, Horn form), optional per problem
+     --dump-labels: also trust the dump's own in-proof flag (written before any checker ran);
+       by default only checked proofs label a clause positive
+Each run should write its own dump file: rows from runs sharing one file can interleave.
   enigma.py eval MODEL DUMP_DIR PROOF_DIR      precision/recall of the model on these dumps
 The model file: first line the bias, then "feature weight" lines (native/hyper.c reads it via
 HYPER_MODEL; a clause with a negative score has its weight multiplied by HYPER_MPEN).
@@ -26,18 +29,34 @@ FD = 1 << 15
 
 
 def canon(head, body):
-    """a clause up to renaming of variables and order of body literals"""
+    """a clause up to renaming of variables and order of body literals: literals are ordered by a
+    variable-blind shape, and among literals of the same shape every order is tried (up to 720) and the
+    least key kept, so the key does not depend on the order the literals came in"""
+    import itertools
+
     def key(t, m):
         if isinstance(t, str):
             return m.setdefault(t, f"?{len(m)}")
         return [t[0]] + [key(a, m) for a in t[1:]]
-    # body order first by a variable-blind shape, then rename in that order
+
     def blind(t):
         return "?" if isinstance(t, str) else [t[0]] + [blind(a) for a in t[1:]]
-    body = sorted(body, key=lambda a: json.dumps(blind(a)))
-    m = {}
-    h = key(head, m) if head is not None else None
-    return json.dumps([h, [key(a, m) for a in body]], separators=(",", ":"))
+    groups = {}
+    for a in body:
+        groups.setdefault(json.dumps(blind(a)), []).append(a)
+    order = [groups[k] for k in sorted(groups)]
+    perms = [list(itertools.permutations(g)) if len(g) <= 6 else [tuple(g)] for g in order]
+    best, n = None, 0
+    for combo in itertools.product(*perms):
+        n += 1
+        if n > 720:
+            break
+        m = {}
+        h = key(head, m) if head is not None else None
+        k = json.dumps([h, [key(a, m) for g in combo for a in g]], separators=(",", ":"))
+        if best is None or k < best:
+            best = k
+    return best
 
 
 def proof_keys(path):
@@ -54,21 +73,24 @@ def proof_keys(path):
             if not isinstance(st, dict) or "head" not in st:
                 continue
             keys.add(canon(st["head"], st["body"]))
-            for sub in st.get("chain", []) or []:
-                if isinstance(sub, dict) and "head" in sub:
-                    keys.add(canon(sub["head"], sub["body"]))
+            for k in ("chain", "sub", "subs"):
+                inner = st.get(k) or []
+                if isinstance(inner, dict):
+                    inner = [inner]
+                for x in inner:
+                    walk(x if isinstance(x, list) else [x])
     walk(steps)
     return keys
 
 
-def load(dump_dir, proof_dir):
+def load(dump_dir, proof_dir, dump_labels=False):
     X, y, groups = [], [], []
     for fn in sorted(os.listdir(dump_dir)):
         if not fn.endswith(".tsv"):
             continue
         name = fn[:-4]
         keys = proof_keys(os.path.join(proof_dir, name + ".json"))
-        seen = set()
+        seen = {}
         for line in open(os.path.join(dump_dir, fn)):
             parts = line.rstrip("\n").split("\t")
             if len(parts) != 4:
@@ -80,10 +102,12 @@ def load(dump_dir, proof_dir):
             except ValueError:
                 continue
             k = canon(head, body)
-            if k in seen:   # the same clause given in several attempts counts once
+            pos = 1 if ((lab and dump_labels) or k in keys) else 0
+            if k in seen:   # the same clause given in several attempts counts once, positive if any row is
+                i = seen[k]
+                y[i] = max(y[i], pos)
                 continue
-            seen.add(k)
-            pos = 1 if (lab or k in keys) else 0
+            seen[k] = len(y)
             feats = [int(f) for f in parts[3].split()] if parts[3] else []
             X.append(feats)
             y.append(pos)
@@ -139,12 +163,14 @@ def main():
         out, dd, pd = a[1], a[2], a[3]
         l2 = float(a[a.index("--l2") + 1]) if "--l2" in a else 1e-4
         ep = int(a[a.index("--epochs") + 1]) if "--epochs" in a else 6
-        X, y, _ = load(dd, pd)
+        X, y, _ = load(dd, pd, "--dump-labels" in a)
         w, b = train(X, y, l2=l2, epochs=ep)
-        with open(out, "w") as f:
+        tmp = out + ".part"   # written whole, then moved into place: a reader never sees half a model
+        with open(tmp, "w") as f:
             f.write(f"{b:.6f}\n")
             for i in np.nonzero(np.abs(w) > 1e-6)[0]:
                 f.write(f"{int(i)} {w[i]:.6f}\n")
+        os.replace(tmp, out)
         print(json.dumps(dict(report(w, b, X, y), set="train")))
         return 0
     if a and a[0] == "eval":
@@ -156,7 +182,7 @@ def main():
             if ln.strip():
                 i, v = ln.split()
                 w[int(i)] = float(v)
-        X, y, _ = load(dd, pd)
+        X, y, _ = load(dd, pd, "--dump-labels" in a)
         print(json.dumps(dict(report(w, b, X, y), set="eval")))
         return 0
     print(__doc__)

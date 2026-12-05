@@ -53,9 +53,14 @@ MAX_CHAIN = 24
 MAX_NEST = 40
 
 
-def read_problem_gen(path, root, sel=None, out=None):
+def read_problem_gen(path, root, sel=None, out=None, seen=None):
     """the problem's clauses as literal lists (any number of positive literals)"""
     out = {} if out is None else out
+    seen = set() if seen is None else seen
+    key = os.path.realpath(path)
+    if key in seen or len(seen) > 64:
+        raise SyntaxError("an include repeats or nests too deep")
+    seen = seen | {key}
     r = Reader(lex(open(path).read()))
     while r.peek() is not None:
         kw = r.take()
@@ -74,7 +79,7 @@ def read_problem_gen(path, root, sel=None, out=None):
                 r.take("]")
             r.take(")")
             r.take(".")
-            read_problem_gen(os.path.join(root, fn), root, names, out)
+            read_problem_gen(os.path.join(root, fn), root, names, out, seen)
             continue
         if kw != "cnf":
             raise SyntaxError("not CNF")

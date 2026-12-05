@@ -339,7 +339,7 @@ static long AGE, KEPTN, GIVEN, GENERATED, SUBS_FWD, SUBS_BWD;
 /* search counts (HYPER_STATS): subsumption tests (one per candidate pair after the index), genuine
    backtracks inside them (a literal matched, the rest then failed), and inference unification attempts */
 static long NSUBS, NSUBBT, NUNI;
-#define UNI(...) (NUNI++, unify(__VA_ARGS__))
+#define UNI(...) (NUNI++, unify(__VA_ARGS__))   /* counts the res engine's inference unifications only (HYPER_STATS) */
 static int REF_RULE = -1, REF_PAR[MAXB];
 static int *HW, *HA; static long NHW, NHA, CHW, CHA;   /* heaps by weight and by age */
 static int lessw(int a, int b) { return U[a].w < U[b].w || (U[a].w == U[b].w && U[a].age < U[b].age); }
@@ -503,7 +503,7 @@ static int kbo(int s, int t) {
     if (r == KLT) return le ? KLT : KINC;
     return r;
 }
-typedef struct { int head, nb, b0, w, w2, p1, p2, lit, src, pp0, plen; long age; char st, eh, kind, dir, sos, sim, hnt; uint64_t eb; } clause;   /* src: problem clause for an input; kind 0 resolution, 1 superposition (dir, path), 2 equality resolution */
+typedef struct { int head, nb, b0, w, w2, sw, p1, p2, lit, src, pp0, plen; long age; char st, eh, kind, dir, sos, sim, hnt; uint64_t eb; } clause;   /* src: problem clause for an input; kind 0 resolution, 1 superposition (dir, path), 2 equality resolution */
 static clause *C; static int NC, CC;
 static int FW = 2, VW = 1, LP = 0; static double HM = 1.0;   /* clause weight: symbols FW, variables VW, head times HM, LP per body literal */
 /* goal-relative weight (--gw G): a symbol that occurs in a goal clause of the input weighs G instead of FW */
@@ -609,7 +609,7 @@ static int sub_body(int s, int k, int d, uint64_t used) {   /* multiset: distinc
     return 0;
 }
 static int subsumes(int s, int d) {
-    if (C[s].nb > C[d].nb || C[s].w > C[d].w) return 0;   /* an instance is never lighter */
+    if (C[s].nb > C[d].nb || C[s].sw > C[d].sw) return 0;   /* an instance is never lighter */
     NSUBS++;
     if ((C[s].head >= 0) != 0 && C[d].head < 0) return 0;
     if (C[s].head < 0) { int m = NTR; int ok = sub_body(s, 0, d, 0); undo_to(m); return ok; }
@@ -624,7 +624,7 @@ static int csubsumed(int d) {
             NCAND = 0; dt_gen(&SU, 0, 0); for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s != d && C[s].st == 1) { NSUBS++; int m = NTR; int ok = match(C[s].head, h); undo_to(m); if (ok) return 1; } } }
     /* clauses with a body are indexed by their heaviest body literal, which must match one of d's */
     for (int j = 0; j < C[d].nb; j++) for (int sw = 0; sw < (T[LIT(d, j)].f == EQ ? 2 : 1); sw++) { flatten(sw ? swap_eq(LIT(d, j)) : LIT(d, j)); NCAND = 0; dt_gen(&SG, 0, 0);
-        for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s == d || C[s].st != 1 || C[s].nb > C[d].nb || C[s].w > C[d].w) continue; if (subsumes(s, d)) return 1; } }
+        for (long i = 0; i < NCAND; i++) { int s = CAND[i]; if (s == d || C[s].st != 1 || C[s].nb > C[d].nb || C[s].sw > C[d].sw) continue; if (subsumes(s, d)) return 1; } }
     return 0;
 }
 /* equality subsumption: an active unit l = r makes s = t redundant when s and t differ at one
@@ -746,7 +746,7 @@ static void feat_clause(int c) {
     NFEAT = 0; clause *x = &C[c]; int nv = 0;
     for (int i = -1; i < x->nb; i++) { int a = i < 0 ? x->head : LIT(c, i); if (a < 0) continue; int sign = i < 0 ? 1 : 2;
         uint64_t ph = symh(T[a].f); feat_add(fmix(0, ph, sign)); for (int k = 0; k < T[a].n; k++) feat_term(ARG(a, k), ph, sign, 1); nv += T[a].vo; }
-    int lw = 0; for (int w = x->w; w > 1 && lw < 15; w >>= 1) lw++;
+    int lw = 0; for (int w = x->sw; w > 1 && lw < 15; w >>= 1) lw++;   /* the unpenalized weight: the same feature with or without a model */
     feat_add(fmix(0xA1, x->nb < 7 ? x->nb : 7, x->head >= 0)); feat_add(fmix(0xA2, lw, 0)); feat_add(fmix(0xA3, nv < 7 ? nv : 7, 0));
 }
 static float *MODELW; static float MODELB; static int MODEL_ON = -1;
@@ -781,7 +781,7 @@ static void dump_given(const char *inproof) {
     fclose(f);
 }
 static void set_w0(int c);
-static void set_w(int c) { set_w0(c); model_apply(c); }
+static void set_w(int c) { set_w0(c); C[c].sw = C[c].w; model_apply(c); }   /* sw: the weight before any selection penalty or bonus, for the filters that compare weights */
 static void set_w0(int c) {
     clause *x = &C[c]; int h = x->head, nb = x->nb; const int *b = CB + x->b0;
     if (EW1 || EW2) { if (EW1) x->w = ewt(c, EP1); else { x->w = h >= 0 ? (int)(HM * lwt(h)) : 0; for (int i = 0; i < nb; i++) x->w += lwt(b[i]); x->w += LP * nb; }
@@ -1006,7 +1006,7 @@ static void finish(int c) {
         if (C[c].head < 0 && C[c].nb == 0) { RREF = c; return; }
     }
     if (USIMP) { int c3 = simplify_lits(c); if (c3 < 0) return; if (c3 != c) { c = c3; C[c].st = 0; if (C[c].head < 0 && C[c].nb == 0) { RREF = c; return; } } }
-    if (MAXW && C[c].w > MAXW) { DROPPED = 1; return; }
+    if (MAXW && C[c].sw > MAXW) { DROPPED = 1; return; }
     if (csubsumed(c)) { SUBS_FWD++; return; }
     if (HAS_EQ && ESUB && esubsumed(c)) { SUBS_FWD++; return; }
     if (HINTW && hint_match(c)) { C[c].hnt = 1; C[c].w = C[c].w / HINTW + 1; C[c].w2 = C[c].w2 / HINTW + 1; }
