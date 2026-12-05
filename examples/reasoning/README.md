@@ -168,6 +168,29 @@ Union v11 (`union/ufront.c`, the entry point; it hands over to `union/portfolio.
 The full rerun of all 450 against Vampire, E, Z3 and cvc5 is in progress; its numbers go here when it
 ends.
 
+General clauses (union v12). Problems that are not Horn now go through the union too: Vampire's and E's
+proofs are replayed in general clause form and checked by `check_gen.py`, so the union no longer stops
+at Horn problems.
+
+- `check_gen.py` checks refutations with any number of positive literals: resolution, factoring,
+  superposition (also E's simultaneous form), equality resolution and factoring, subsumption weakening,
+  chains of up to 24 inferences, tautologies, case splits, and AVATAR split names read as definitions.
+  Every step names its literals and position; the checker computes the one unifier and never searches.
+  `tests/gen_rule.py`: 37 cases, each rule's correct step accepted and its tampered copies rejected.
+- `union/replay_gen.py` replays E proofs by following E's own derivation term (`rw(spm(26, 26), 18)` and
+  so on) between the named clauses only, and Vampire proofs by trying the named parents' literals and
+  positions. Contextual literal cutting and subsumption resolution become a weakening plus a resolution.
+- `union/avatar_gen.py` reads Vampire's AVATAR proofs as definitions: each split name stands for "this
+  component holds for all values of its variables", so every clause Vampire prints is an ordinary
+  clause, a split is one step, and Vampire's SAT step is redone as our own resolution refutation (a
+  small CDCL solver whose learned clauses are written out as resolution steps; Vampire's RAT steps are
+  not used, since a RAT clause need not follow from its parents). The definitions are a conservative
+  extension, so the refutation refutes the problem. The proof is as long as Vampire's; the case-split
+  translation is kept as a fallback.
+- Developed on the GRP problems only (spent family); 252 non-Horn GRP problems, 5 s per prover: every
+  E proof that finished replays and checks, and 61 of the first 65 Vampire proofs. Numbers for the full
+  set go to the ledger.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c`.
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 

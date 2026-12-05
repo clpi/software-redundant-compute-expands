@@ -32,6 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REASON = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import replay  # noqa: E402
+import replay_gen  # noqa: E402
 import zygote  # noqa: E402
 
 ZYGOTE = None   # the pre-loaded checker process, started in main() before any thread
@@ -252,11 +253,23 @@ def main():
             ok, why, pf = check(prob, root, npf, native_checker(out), left()), "native checker", npf
         else:
             try:
-                proof = replay.replay(prob, root, out, HYPER, 5, deadline=max(deadline, time.time()) + extra)
+                try:
+                    proof = replay.replay(prob, root, out, HYPER, 5, deadline=max(deadline, time.time()) + extra)
+                    gen = False
+                except SyntaxError as e:
+                    if "non-Horn" not in str(e):
+                        raise
+                    # a problem outside Horn form: the proof is replayed in general clause form,
+                    # step by step from the solver's own derivation, and checked by check_gen.py
+                    proof = replay_gen.replay_gen(prob, root, out, deadline=max(deadline, time.time()) + extra)
+                    gen = True
                 json.dump(proof, open(pf, "w"))
-                ok, why = check(prob, root, pf, timeout=left()), "replay checked"
-                info["replayed_steps"] = count(proof, "ext")
+                ok = check(prob, root, pf, "check_gen.py" if gen else "check_hyp.py", timeout=left())
+                why = "general replay checked" if gen else "replay checked"
+                info["replayed_steps"] = count(proof, "chain" if gen else "ext")
                 info["case_splits"] = count(proof, "split")
+                if gen:
+                    info["general_clauses"] = True
             except replay.Bad as e:
                 ok, why = False, f"replay: {e}"
             except Exception as e:   # a proof the replay cannot read is a failed replay, never a result
