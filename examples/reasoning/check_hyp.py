@@ -515,9 +515,33 @@ def check_resolution(cls, steps):
     return 1
 
 
-def check_steps(cls, steps, tgt, depth=0):
+def check_chain(st, cl, have, depth):
+    """a clause from earlier clauses by a short list of single inferences (resolution, superposition,
+    equality resolution), each checked directly with no search: the substitution is the unifier of the
+    named literal and position. Replayed steps use it where the other prover's step is such a list."""
+    if depth > MAX_NEST:
+        return "chains nest too deep"
+    frm, chain = st.get("from"), st.get("chain")
+    if not isinstance(frm, list) or not isinstance(chain, list) or not chain:
+        return "a chain needs its parents and its inferences"
+    if any(f not in have for f in frm):
+        return "a premise is not established earlier"
+    for x in chain:
+        if not isinstance(x, dict) or "input" in x or x.get("rule") not in (None, "sup", "eqres"):
+            return "a chain holds only resolution, superposition and equality resolution"
+    err, h2 = check_steps({}, chain, {"def": {}}, depth + 1, have={f: have[f] for f in frm})
+    if err:
+        return f"its inferences: {err}"
+    last = chain[-1]
+    got = (from_json(last["head"]) if last["head"] is not None else None, [from_json(a) for a in last["body"]])
+    if not clause_variant(cl, got):
+        return "its last inference is not the clause"
+    return None
+
+
+def check_steps(cls, steps, tgt, depth=0, have=None):
     """check the steps in order; returns (None or the rejection, the established clauses by id)"""
-    have = {}
+    have = {} if have is None else dict(have)
     for n, st in enumerate(steps):
         cl = (from_json(st["head"]) if st["head"] is not None else None, [from_json(a) for a in st["body"]])
         if st.get("rule") == "ext":
@@ -529,6 +553,10 @@ def check_steps(cls, steps, tgt, depth=0):
                 return f"REJECTED: step {n}: {why}", have
         elif st.get("rule") == "split":
             why = check_split(st, cl, have, depth)
+            if why:
+                return f"REJECTED: step {n}: {why}", have
+        elif st.get("rule") == "chain":
+            why = check_chain(st, cl, have, depth)
             if why:
                 return f"REJECTED: step {n}: {why}", have
         elif "input" in st and st["input"].startswith("$lem_") and st["input"] not in cls:

@@ -22,7 +22,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-from check_hyp import read_problem, clause_variant  # noqa: E402
+from check_hyp import read_problem, clause_variant, unify, subst, rename  # noqa: E402
 
 
 # prover calls at once while replaying; the default stays within the portfolio's three cores
@@ -379,7 +379,144 @@ def replay(prob, root, out_text, hyper, step_limit, deadline=None):
     return proof
 
 
+def positions(t, path=()):
+    """non-variable argument positions of an atom or term, as paths of argument numbers"""
+    if t[0] == "?":
+        return
+    if path:
+        yield path, t
+    for i, a in enumerate(t[1:]):
+        yield from positions(a, path + (i,))
+
+
+def one_step(cl, frm, par):
+    """every clause one inference away from the parents, with the step that makes it: resolution of a
+    head with a body literal, superposition of an equation head into any non-variable position (also
+    simultaneous), equality resolution. Each comes with its unifier, so the checker repeats it with no
+    search. Yields (clause, step-without-id)."""
+    for c in frm:
+        hc, bc = par[c]
+        for k, a in enumerate(bc):
+            if a[0] == "=":
+                sb = unify(a[1], a[2], {})
+                if sb is not None:
+                    yield (subst(hc, sb) if hc is not None else None, [subst(x, sb) for q, x in enumerate(bc) if q != k]), \
+                        {"rule": "eqres", "from": [c, k]}
+    for f in frm:
+        hf, bf = par[f]
+        if hf is None:
+            continue
+        for i in frm:
+            hi, bi = par[i]
+            for k, lit in enumerate(bi):
+                for h in [hf] + ([("=", hf[2], hf[1])] if hf[0] == "=" else []):
+                    sb = unify(rename(h, "i"), rename(lit, "j"), {})
+                    if sb is None:
+                        continue
+                    yield (subst(rename(hi, "j"), sb) if hi is not None else None,
+                           [subst(rename(x, "j"), sb) for q, x in enumerate(bi) if q != k] + [subst(rename(x, "i"), sb) for x in bf]), \
+                        {"from": [f, i, k]}
+            if hf[0] != "=":
+                continue
+            for d in (0, 1):
+                lhs, rhs = hf[1 + d], hf[2 - d]
+                for slot in [-1] + list(range(len(bi))):
+                    target = hi if slot == -1 else bi[slot]
+                    if target is None:
+                        continue
+                    for path, sub in list(positions(target)):
+                        sb = unify(rename(lhs, "f"), rename(sub, "i"), {})
+                        if sb is None:
+                            continue
+
+                        def put(t, p, x):
+                            if not p:
+                                return x
+                            return t[:1 + p[0]] + (put(t[1 + p[0]], p[1:], x),) + t[2 + p[0]:]
+                        newlit = put(rename(target, "i"), list(path), rename(rhs, "f"))
+                        head = subst(newlit, sb) if slot == -1 else (subst(rename(hi, "i"), sb) if hi is not None else None)
+                        body = [subst(newlit if q == slot else rename(x, "i"), sb) for q, x in enumerate(bi)] + [subst(rename(x, "f"), sb) for x in bf]
+                        step = {"rule": "sup", "from": [f, i, slot], "dir": d, "path": list(path)}
+                        yield (head, body), step
+                        u, v = subst(rename(sub, "i"), sb), subst(rename(rhs, "f"), sb)
+
+                        def rall(t):
+                            if t == u:
+                                return v
+                            if t[0] == "?":
+                                return t
+                            return t[:1] + tuple(rall(a) for a in t[1:])
+                        sh = rall(head) if head is not None else None
+                        sbody = [rall(a) for a in body[:len(bi)]] + body[len(bi):]
+                        if (sh, sbody) != (head, body):
+                            yield (sh, sbody), dict(step, sim=True)
+
+
+def norm(c):
+    """the clause with its variables numbered 0, 1, ... (inferences leave renamed variables behind)"""
+    m = {}
+
+    def go(t):
+        if t[0] == "?":
+            return ("?", m.setdefault(t[1], len(m)))
+        return (t[0],) + tuple(go(a) for a in t[1:])
+    return (go(c[0]) if c[0] is not None else None, [go(a) for a in c[1]])
+
+
+DIRECT_BUDGET = float(os.environ.get("REPLAY_DIRECT_MS", "4")) / 1000   # past this, the prover's search
+
+
+def direct_step(sid, cl, frm, par, budget=3000):
+    """the clause from its parents by one inference, or by a chain of up to three, found by trying each
+    named literal and position (no prover search). A step the checker repeats directly, or None."""
+    if not frm or len(frm) > 6 or DIRECT_BUDGET <= 0:
+        return None
+    goal_len = len(cl[1])
+    seen = 0
+    stop = time.perf_counter() + DIRECT_BUDGET
+    for got, st in one_step(cl, frm, par):
+        seen += 1
+        if not seen & 15 and time.perf_counter() > stop:
+            return None
+        if clause_variant(cl, got):
+            return dict(st, id=sid, head=to_json(cl[0]) if cl[0] is not None else None, body=[to_json(a) for a in cl[1]])
+        if seen > budget:
+            return None
+    # a chain: rewrite steps one after another (E's rw/pm chains name every equation as a parent)
+    frontier = [((), dict(par), list(frm))]
+    for depth in range(2):
+        nxt = []
+        for chain, p2, f2 in frontier:
+            for got, st in one_step(None, f2, p2):
+                seen += 1
+                if seen > budget or (not seen & 15 and time.perf_counter() > stop):
+                    return None
+                if len(got[1]) > goal_len + 2:
+                    continue
+                nid = f"{sid}~{len(chain)}"
+                got = norm(got)
+                step = dict(st, id=nid, head=to_json(got[0]) if got[0] is not None else None, body=[to_json(a) for a in got[1]])
+                c2 = chain + (step,)
+                p3 = dict(p2)
+                p3[nid] = got
+                for got2, st2 in one_step(None, [nid] + f2, p3):
+                    seen += 1
+                    if seen > budget or (not seen & 15 and time.perf_counter() > stop):
+                        return None
+                    if clause_variant(cl, got2):
+                        last = dict(st2, id=f"{sid}~{len(c2)}", head=to_json(cl[0]) if cl[0] is not None else None,
+                                    body=[to_json(a) for a in cl[1]])
+                        return {"id": sid, "head": last["head"], "body": last["body"], "rule": "chain",
+                                "from": list(frm), "chain": list(c2) + [last]}
+                nxt.append((c2, p3, [nid] + f2))
+        frontier = nxt[:40]
+    return None
+
+
 def ext_step(sid, cl, frm, clean, hyper, step_limit):
+    d = direct_step(sid, cl, frm, clean)
+    if d is not None:
+        return d
     h, b = cl
     vs = set()
     for t in ([h] if h is not None else []) + list(b):

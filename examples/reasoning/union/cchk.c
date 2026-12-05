@@ -797,7 +797,7 @@ static int check_steps(J *steps, TgtDefs *td, int depth, Clause *last) {
         Clause cl = json_clause(st);
         J *rule = jget(st, "rule"), *input = jget(st, "input");
         const char *rs = rule && rule->k == J_STR ? rule->str : NULL;
-        if (rs && (strcmp(rs, "ext") == 0 || strcmp(rs, "split") == 0)) { snprintf(why, sizeof why, "replayed step"); return V_UNK; }
+        if (rs && (strcmp(rs, "ext") == 0 || strcmp(rs, "split") == 0 || strcmp(rs, "chain") == 0)) { snprintf(why, sizeof why, "replayed step"); return V_UNK; }
         if (input && input->k != J_STR) bad();   /* .startswith on a non-string */
         const char *in = input ? input->str : NULL;
         if (in && starts(in, "$lem_") && find_pc(in) < 0) {
