@@ -88,6 +88,7 @@ static int match(int g, int s) {
     if (T[g].f != T[s].f) return 0; if (T[g].gr) return g == s;
     for (int i = 0; i < T[g].n; i++) if (!match(ARG(g, i), ARG(s, i))) return 0; return 1;
 }
+static int all_bound(int g) { if (ISVAR(g)) return BT[MB][VNO(g)] >= 0; if (T[g].gr) return 1; for (int i = 0; i < T[g].n; i++) if (!all_bound(ARG(g, i))) return 0; return 1; }
 static int minst(int g) {   /* the pattern under the current match */
     if (ISVAR(g)) { int u = BT[MB][VNO(g)]; return u >= 0 ? u : g; }
     if (T[g].gr) return g; int a[64]; for (int i = 0; i < T[g].n; i++) a[i] = minst(ARG(g, i)); return mk(T[g].f, T[g].n, a);
@@ -233,6 +234,7 @@ static int rewrite_at(int t, int depth, int *out) {
         int code = DEMOD[f][k], c = code / 2, d = code % 2; if (C[c].st != 2) continue;
         int e = AT(c, 0), l = ARG(e, d), r = ARG(e, 1 - d);
         int m = NTR; if (!match(l, t)) { undo_to(m); continue; }
+        if (!all_bound(r)) { undo_to(m); continue; }   /* a variable only on the right: not a rewrite rule here */
         int rr = minst(r); undo_to(m);
         if (kbo(t, rr) != KGT) continue;   /* only rewrite to something smaller */
         RWLEN = depth; *out = rr; return code;
