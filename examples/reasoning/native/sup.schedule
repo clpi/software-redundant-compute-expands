@@ -1,7 +1,12 @@
-0.1500	--ratio 1
+0.0250	--noside --goal 3
+0.0250	--heur (1.ConjectureRelativeSymbolWeight(SimulateSOS,0.5,100,100,100,100,1.5,1.5,1),4.ConjectureRelativeSymbolWeight(ConstPrio,0.1,100,100,100,100,1.5,1.5,1.5),1.FIFOWeight(PreferProcessed),1.ConjectureRelativeSymbolWeight(PreferNonGoals,0.5,100,100,100,100,1.5,1.5,1),4.Refinedweight(SimulateSOS,3,2,2,1.5,2)) --sel 5 --kbow --nosplit
+0.0250	--heur (10.Clauseweight(SimulateSOS,1,1,1),10.ConjectureRelativeSymbolWeight(SimulateSOS,0.7,2,1,1,1,2,1,1),10.Refinedweight(ConstPrio,1,1,2,1,1),1.FIFOWeight(ConstPrio)) --sel 5 --nosplit
+0.0500	--ratio 1
+0.1000	--heur (2.ConjectureRelativeSymbolWeight(PreferGround,0.5,100,100,100,100,1.5,1.5,1),6.ConjectureRelativeSymbolWeight(ByDerivationDepth,0.1,100,100,100,100,1.5,1.5,1.5),1.FIFOWeight(PreferProcessed),1.ConjectureRelativeSymbolWeight(PreferNonGoals,0.5,100,100,100,100,1.5,1.5,1),2.Refinedweight(PreferGoals,3,2,2,1.5,2)) --sel 1 --nosplit
+0.1000	--heur (10.PNRefinedweight(PreferGoals,1,1,1,2,2,2,0.5),10.PNRefinedweight(PreferNonGoals,2,1,1,1,2,2,2),5.OrientLMaxWeight(ConstPrio,2,1,2,1,1),1.FIFOWeight(ConstPrio)) --sel 8 --nosplit
 0.0500	--nosel
-0.0500	--nosel --nosplit
+0.0250	--nosplit
+0.2000	--ratio 10
 0.1000	--sel 3
-0.0500	--noside --goal 3
-0.4000	--ratio 10
-0.2000	--nosplit
+0.2000	--heur (1.ConjectureRelativeSymbolWeight(SimulateSOS,0.5,100,100,100,100,1.5,1.5,1),4.ConjectureRelativeSymbolWeight(ConstPrio,0.1,100,100,100,100,1.5,1.5,1.5),1.FIFOWeight(PreferProcessed),1.ConjectureRelativeSymbolWeight(PreferNonGoals,0.5,100,100,100,100,1.5,1.5,1),4.Refinedweight(SimulateSOS,3,2,2,1.5,2)) --sel 7 --kbow --nosplit
+0.1000	--heur (1.ConjectureRelativeSymbolWeight(SimulateSOS,0.5,100,100,100,100,1.5,1.5,1),4.ConjectureRelativeSymbolWeight(ConstPrio,0.1,100,100,100,100,1.5,1.5,1.5),1.FIFOWeight(PreferProcessed),1.ConjectureRelativeSymbolWeight(PreferNonGoals,0.5,100,100,100,100,1.5,1.5,1),4.Refinedweight(SimulateSOS,3,2,2,1.5,2)) --sel 1 --kbow --nosplit
