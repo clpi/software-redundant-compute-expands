@@ -403,10 +403,20 @@ static int simplify(int c) {   /* the clause after simplification, or -1 when it
     if (fsub_lookup(c)) { SUBSUMED++; return -1; }
     return c;
 }
-/* s subsumes d: one matching sends every literal of s to a literal of d of the same sign */
+/* s subsumes d: one matching sends every literal of s to a literal of d of the same sign. The literals of
+   s are tried in SORD order (fewest partners in d first), and the search gives up when time runs out
+   (a missed subsumption only keeps a clause; it never makes a proof wrong). */
+static int SORD[64], SORDN; static long SUBSTEP;
+static int lit_fits(int a, int b) {
+    int m = NTR, ok = match(a, b); undo_to(m); if (ok) return 1;
+    if (ISEQ(a)) { m = NTR; ok = match(ARG(a, 0), ARG(b, 1)) && match(ARG(a, 1), ARG(b, 0)); undo_to(m); }
+    return ok;
+}
 static int sub_rec(int s, int k, int d) {
     if (k == C[s].n) return 1;
-    int sg = SG(s, k), a = AT(s, k);
+    if ((++SUBSTEP & 4095) == 0) halt_check(); if (HALT) return 0;
+    int kk = SORDN ? SORD[k] : k;
+    int sg = SG(s, kk), a = AT(s, kk);
     for (int j = 0; j < C[d].n; j++) {
         if (SG(d, j) != sg) continue; int b = AT(d, j); if (T[b].f != T[a].f || T[b].w < T[a].w) continue;
         int m = NTR; if (match(a, b) && sub_rec(s, k + 1, d)) { undo_to(m); return 1; } undo_to(m);
@@ -433,7 +443,18 @@ static int var_rec(int s, int k, int d, uint64_t used) {
 static int variant(int s, int d) { return C[s].n == C[d].n && C[s].n <= 64 && C[s].w == C[d].w && var_rec(s, 0, d, 0); }
 static int subsumes(int s, int d) {
     if (C[s].n > C[d].n || C[s].w > C[d].w || (C[s].mask & ~C[d].mask)) return 0;
-    return sub_rec(s, 0, d);
+    SORDN = 0;
+    if (C[s].n >= 3 && C[s].n <= 64) {   /* every literal of s needs a partner on its own; then the scarcest go first */
+        int cnt[64];
+        for (int k = 0; k < C[s].n; k++) {
+            int sg = SG(s, k), a = AT(s, k); cnt[k] = 0;
+            for (int j = 0; j < C[d].n; j++) { int b = AT(d, j); if (SG(d, j) == sg && T[b].f == T[a].f && T[b].w >= T[a].w && lit_fits(a, b)) cnt[k]++; }
+            if (!cnt[k]) return 0;
+            int q = k; while (q > 0 && cnt[SORD[q - 1]] > cnt[k]) { SORD[q] = SORD[q - 1]; q--; } SORD[q] = k;
+        }
+        SORDN = C[s].n;
+    }
+    int r = sub_rec(s, 0, d); SORDN = 0; return r;
 }
 /* forward subsumption index: a discrimination tree. Each active clause is filed under one literal (its most
    specific one), as the sign, the predicate and the arguments in preorder, every variable written as one
@@ -1122,7 +1143,7 @@ int main(int argc, char **argv) {
     char rootbuf[4096];
     if (!root) { snprintf(rootbuf, sizeof rootbuf, "%s", prob); for (int k = 0; k < 3; k++) { char *s = strrchr(rootbuf, '/'); if (s) *s = 0; else { strcpy(rootbuf, "."); break; } } root = rootbuf; }
     for (int b = 0; b < NBANK; b++) for (int v = 0; v < MAXV; v++) { BT[b][v] = -1; RMAP[b][v] = -1; }
-    double t0 = now_s();
+    double t0 = now_s(); DEADLINE = t0 + limit;
     parse_file(prob, root, NULL, -1, 0);
     if (BAD) { printf("%% SZS status Inappropriate (%s)\n", WHY); return 0; }
     long nprob = NINPUTS;

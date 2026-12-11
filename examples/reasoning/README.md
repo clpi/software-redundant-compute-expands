@@ -236,8 +236,42 @@ with (one lost, none gained), proofs used lemmas in 60 problems, and search time
 both solved fell from 65.7 s to 44.8 s. Selecting lemmas costs about 0.3 s a problem (not in those
 times), so in wall time the library is about even today.
 
+Indexing and the learned schedule (union v14). Profiling the problems that E solves and sup did not
+showed time going to the same few walks over every kept clause, so each became an index or a cache:
+
+- Discrimination trees for forward subsumption (each clause filed under its most specific literal),
+  for unit simplify-reflect, and for rewriting with unit equations (used once a symbol has more than
+  16 rules). Backward rewriting tries only the new rule against the kept clauses.
+- Subsumption of many-literal clauses first checks that every literal has a partner on its own, then
+  matches the scarcest literals first, and stops when time is up. On SYO653-1 this alone gives about
+  three times as many clauses processed per second.
+- Cached per-term weight, symbol mask and variable counts for the term order; instantiation shares
+  repeated subterms; rewriting edits a clause in place; superposition goes into the larger side of an
+  equation only (`--noside` turns that off, and the schedule keeps one strategy without it).
+- `learn/sup_schedule.py` builds `native/sup.schedule` by greedy cover over 14 measured strategies
+  (4 s each on the 600 development problems, every proof checked, none rejected); `native/supsched`
+  reads it.
+
+Development set, held-out 300 plus fresh 300 (4 s, default strategy): 301 before this work, 318 after.
+All 14 strategies together solve 365 of the 600; the schedule solves 361 in-sample. Fitted on one half
+and tested on the other, it solves 175 against 158 for the best single strategy, and 179 against 167.
+
+Sealed sets (10 s wall, one core per solver, 4 at a time; each list drawn once, disjoint from every
+earlier list and from GRP, SET, SYN and SWC, and run once after sup and its schedule were frozen;
+hashes and logs in `reasoning/receipts-sup-v14` and `-v15`):
+
+| sealed set | sup schedule | E 3.5.12 --auto | Vampire casc | all three | sup, neither other |
+|---|---|---|---|---|---|
+| `bench/test3.txt`, 300 (seed 20261213), sup before the indexes | 172 | 215 | 221 | 242 | 0 |
+| `bench/test4.txt`, 300 (seed 20261214), sup with the indexes and schedule | 175 | 200 | 217 | 231 | 0 |
+
+On test4 sup solved 5 problems E did not, and lost one (SYO653-1) to a time overrun inside
+subsumption, which the subsumption change above fixes; that change came after the sealed run, so the
+175 does not include it. sup is still behind E and Vampire on the sealed sets; the gap to E went from 43
+to 25.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`).
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
