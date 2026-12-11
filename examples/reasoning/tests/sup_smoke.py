@@ -123,6 +123,19 @@ def main():
     open(p, "w").write(PROBLEMS["boolean_group"])
     good, note = prove(p, ["--noside"])
     report("noside_still_checks", good, note)
+    # E's clause choice (--heur e, and a definition with other weight functions) and E's literal selections
+    p = os.path.join(tmp, "cd.p")
+    open(p, "w").write("cnf(cd, axiom, ~t(equivalent(X,Y)) | ~t(X) | t(Y)).\n"
+                       "cnf(ax, axiom, t(equivalent(X,equivalent(X,equivalent(equivalent(Y,Z),equivalent(equivalent(Y,U),equivalent(Z,U))))))).\n"
+                       "cnf(g, negated_conjecture, ~t(equivalent(a,equivalent(a,equivalent(equivalent(b,equivalent(c,e)),equivalent(b,equivalent(equivalent(c,f),equivalent(e,f)))))))).\n")
+    good, note = prove(p, ["--heur", "e", "--nosel"])
+    report("e_clause_choice", good, note)
+    defn = "(10.PNRefinedweight(PreferGoals,1,1,1,2,2,2,0.5),10.PNRefinedweight(PreferNonGoals,2,1,1,1,2,2,2),5.OrientLMaxWeight(ConstPrio,2,1,2,1,1),1.FIFOWeight(ConstPrio))"
+    for sel in ("4", "5", "6", "7", "8"):
+        q = os.path.join(tmp, f"bg_sel{sel}.p")
+        open(q, "w").write(PROBLEMS["boolean_group"])
+        good, note = prove(q, ["--heur", defn, "--sel", sel])
+        report(f"e_selection_{sel}", good, note)
 
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")
