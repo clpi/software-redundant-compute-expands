@@ -219,13 +219,14 @@ clauses; `sup` proves any clause set and its proofs go straight to `check_gen.py
 
 Measured (10 s wall, one core per solver, 4 at a time; every sup proof checked, none rejected):
 
-| set | sup | E 3.5.12 --auto | Vampire casc | sup, not E | sup or E |
-|---|---|---|---|---|---|
-| GRP non-Horn, 252 (development family) | 220 | 247 | 252 | 4 | 251 |
-| held out, 300 unsatisfiable CNF from 20 families sup was not developed on | 161 | 213 | 220 | 4 | 217 |
+| set | sup | sup schedule | E 3.5.12 --auto | Vampire casc | schedule, not E | schedule or E |
+|---|---|---|---|---|---|---|
+| GRP non-Horn, 252 (development family) | 220 | 220 | 247 | 252 | 3 | 250 |
+| held out, 300 unsatisfiable CNF from 20 families sup was not developed on | 161 | 170 | 213 | 220 | 5 | 218 |
 
-On GRP, sup went 56 (first version), 58 (backward simplification), 220 (splitting, simplify-reflect,
-goal queue). The held-out list is `heldout300.txt` (seed 20261211); no family in it was looked at
+`native/supsched` runs sup's default strategy for half the limit, then no literal selection, no
+splitting and an even queue mix for the rest; the union runs it. On GRP, sup went 56 (first version),
+58 (backward simplification), 220 (splitting, simplify-reflect, goal queue). The held-out list is `heldout300.txt` (seed 20261211); no family in it was looked at
 while building sup. sup is still behind E and Vampire; all three run inside the union, and the union
 keeps any proof that checks. Theory lemmas: on GRP 58 with and without; held out 161 without and 160
 with (one lost, none gained), proofs used lemmas in 60 problems, and search time over the 160 problems
@@ -233,7 +234,7 @@ both solved fell from 65.7 s to 44.8 s. Selecting lemmas costs about 0.3 s a pro
 times), so in wall time the library is about even today.
 
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup: `bench/run_sup.sh LIST OUTDIR` (env SUP, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`).
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)

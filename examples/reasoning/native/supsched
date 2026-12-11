@@ -1,0 +1,21 @@
+#!/bin/bash
+# sup with a strategy schedule: the default strategy for half the limit, then three others for the rest
+# (no literal selection, no splitting, an even goal/weight/age mix). Stops at the first refutation,
+# whose proof is the one --proof-json names; every strategy's proof goes to check_gen.py the same way.
+# usage: supsched PROBLEM.p [sup options] --limit S ...   (env SUP: the sup binary)
+SUP=${SUP_BIN:-$(dirname "$0")/sup}
+args=(); L=30
+while [ $# -gt 0 ]; do
+  if [ "$1" = --limit ]; then L=$2; shift 2; else args+=("$1"); shift; fi
+done
+last=""; t0=$(date +%s.%N)
+# the reported seconds are the whole schedule's, not the last strategy's
+fix() { el=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.4f", b - a }'); sed "s/^% secs [0-9.]*/% secs $el/"; }
+for slice in "0.5:" "0.2:--nosel" "0.15:--nosplit" "0.15:--ratio 1"; do
+  f=${slice%%:*}; opt=${slice#*:}
+  t=$(awk -v l="$L" -v f="$f" 'BEGIN { printf "%.2f", l * f }')
+  out=$("$SUP" "${args[@]}" --limit "$t" $opt)
+  last=$out
+  if echo "$out" | grep -q "SZS status Unsatisfiable"; then echo "$out" | fix; echo "% strategy ${opt:-default}"; exit 0; fi
+done
+echo "$last" | fix

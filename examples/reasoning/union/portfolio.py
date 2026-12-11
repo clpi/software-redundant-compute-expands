@@ -46,7 +46,7 @@ VAMPIRE = os.environ.get("VAMPIRE", "vampire")
 EPROVER = os.environ.get("EPROVER", "eprover")
 HORNC = os.environ.get("HORNC", os.path.join(REASON, "native", "horn"))
 HYPER = os.environ.get("HYPER", os.path.join(REASON, "native", "hyper"))
-SUP = os.environ.get("SUP", os.path.join(REASON, "native", "sup"))   # native general-clause prover
+SUP = os.environ.get("SUP", os.path.join(REASON, "native", "supsched"))   # native general-clause prover, strategy schedule
 
 
 def tree_rss(roots):
