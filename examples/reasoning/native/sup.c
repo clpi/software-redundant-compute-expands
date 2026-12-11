@@ -24,18 +24,24 @@
 static void die(const char *m) { fprintf(stderr, "sup: %s\n", m); exit(2); }
 static void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) die("out of memory"); return p; }
 static void *xrealloc(void *p, size_t n) { p = realloc(p, n ? n : 1); if (!p) die("out of memory"); return p; }
+static int VARSUP = 1, IRRON = 1, BREFL = 1, SIDEON = 1, NOSTAMP;
+static int HALT; static double DEADLINE = 1e30; static long HALTCHK;   /* the time limit, checked inside a long given-clause step too */
+static double now_s(void);
+static void halt_check(void);
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 #define GROW(p, n, c) do { if ((n) >= (c)) { (c) = (c) ? (c) * 2 : 1024; while ((n) >= (c)) (c) *= 2; (p) = xrealloc((p), (size_t)(c) * sizeof(*(p))); } } while (0)
 
 /* ---------------- symbols and hash-consed terms */
-typedef struct { char *name; int arity, freq, nm, conj; } sym;   /* nm: split name index, or -1 */
+typedef struct { char *name; int arity, freq, nm, conj, kw; } sym;   /* nm: split name index, or -1 */
 static sym *SY; static int NSY, CSY;
 static int sym_of(const char *s, int a) {
     for (int i = 0; i < NSY; i++) if (SY[i].arity == a && !strcmp(SY[i].name, s)) return i;
-    GROW(SY, NSY, CSY); SY[NSY].name = strdup(s); SY[NSY].arity = a; SY[NSY].freq = 0; SY[NSY].nm = -1; SY[NSY].conj = 0; return NSY++;
+    GROW(SY, NSY, CSY); SY[NSY].name = strdup(s); SY[NSY].arity = a; SY[NSY].freq = 0; SY[NSY].nm = -1; SY[NSY].conj = 0; SY[NSY].kw = 1; return NSY++;
 }
 static int EQ = -1;
-typedef struct { int f, n, a0, w; unsigned char gr; } term;   /* f < 0: variable -f-1; w = symbol count */
+typedef struct { int f, n, a0, w, ew; unsigned char gr; uint64_t mask; } term;   /* f < 0: variable -f-1; w = symbol count; ew = passive-queue weight; mask = symbols below (all three kept per shared term, so no walk of the term tree) */
+#define WCAP (1 << 29)
+static int satadd(int a, int b) { long s = (long)a + b; return s > WCAP ? WCAP : (int)s; }
 static term *T; static int NT, CT;
 static int *AR; static long NAR, CAR;
 static int *TH; static long THC;
@@ -53,19 +59,22 @@ static int mk(int f, int n, const int *a) {
     while (TH[j] >= 0) { int t = TH[j]; if (T[t].f == f && T[t].n == n && !memcmp(AR + T[t].a0, a, n * sizeof(int))) return t; j = (j + 1) & (THC - 1); }
     GROW(T, NT, CT); while (NAR + n >= CAR) { CAR = CAR ? CAR * 2 : 1 << 16; AR = xrealloc(AR, CAR * sizeof(int)); }
     int id = NT++; T[id].f = f; T[id].n = n; T[id].a0 = (int)NAR; memcpy(AR + NAR, a, n * sizeof(int)); NAR += n;
-    int w = 1, gr = f >= 0; for (int i = 0; i < n; i++) { w += T[a[i]].w; gr &= T[a[i]].gr; }
-    T[id].w = w; T[id].gr = gr; TH[j] = id; return id;
+    int w = f >= 0 ? SY[f].kw : 1, gr = f >= 0, ew = f >= 0 ? (SY[f].conj ? 2 : 3) : 2; uint64_t m = f >= 0 ? 1ULL << (f & 63) : 0;
+    for (int i = 0; i < n; i++) { w = satadd(w, T[a[i]].w); ew = satadd(ew, T[a[i]].ew); gr &= T[a[i]].gr; m |= T[a[i]].mask; }
+    T[id].w = w; T[id].ew = ew; T[id].mask = m; T[id].gr = gr; TH[j] = id; return id;
 }
 static int mkvar(int v) { return mk(-v - 1, 0, NULL); }
 
 /* ---------------- unification over banks (two clauses renamed apart) and one-way matching */
 #define MAXV 512
+#define MAXARITY 256
 #define NBANK 3
 #define MB 2
 static int BT[NBANK][MAXV], BB[NBANK][MAXV];
 static int TRB[1 << 18], TRV[1 << 18]; static int NTR;
-static void bind(int b, int v, int t, int tb) { BT[b][v] = t; BB[b][v] = tb; TRB[NTR] = b; TRV[NTR] = v; if (++NTR >= (1 << 18)) die("trail overflow"); }
-static void undo_to(int m) { while (NTR > m) { NTR--; BT[TRB[NTR]][TRV[NTR]] = -1; } }
+static unsigned IST = 1;   /* bumped whenever bindings or the renaming session change: inst's per-term cache is valid only within one */
+static void bind(int b, int v, int t, int tb) { IST++; BT[b][v] = t; BB[b][v] = tb; TRB[NTR] = b; TRV[NTR] = v; if (++NTR >= (1 << 18)) die("trail overflow"); }
+static void undo_to(int m) { if (NTR > m) IST++; while (NTR > m) { NTR--; BT[TRB[NTR]][TRV[NTR]] = -1; } }
 static inline void deref(int *t, int *b) { while (ISVAR(*t)) { int u = BT[*b][VNO(*t)]; if (u < 0) return; *b = BB[*b][VNO(*t)]; *t = u; } }
 static int occurs(int v, int vb, int t, int b) {
     deref(&t, &b); if (ISVAR(t)) return VNO(t) == v && b == vb; if (T[t].gr) return 0;
@@ -91,19 +100,29 @@ static int match(int g, int s) {
 static int all_bound(int g) { if (ISVAR(g)) return BT[MB][VNO(g)] >= 0; if (T[g].gr) return 1; for (int i = 0; i < T[g].n; i++) if (!all_bound(ARG(g, i))) return 0; return 1; }
 static int minst(int g) {   /* the pattern under the current match */
     if (ISVAR(g)) { int u = BT[MB][VNO(g)]; return u >= 0 ? u : g; }
-    if (T[g].gr) return g; int a[64]; for (int i = 0; i < T[g].n; i++) a[i] = minst(ARG(g, i)); return mk(T[g].f, T[g].n, a);
+    if (T[g].gr) return g; int a[MAXARITY]; for (int i = 0; i < T[g].n; i++) a[i] = minst(ARG(g, i)); return mk(T[g].f, T[g].n, a);
 }
 /* instantiate under the bindings, renaming the variables met to 0, 1, ... (one session per clause) */
 static int RMAP[NBANK][MAXV], RMB[MAXV * NBANK], RMV[MAXV * NBANK], RMN, RMOVER;
-static void inst_reset(void) { for (int i = 0; i < RMN; i++) RMAP[RMB[i]][RMV[i]] = -1; RMN = 0; RMOVER = 0; }
+static void inst_reset(void) { for (int i = 0; i < RMN; i++) RMAP[RMB[i]][RMV[i]] = -1; RMN = 0; RMOVER = 0; IST++; }
+/* inst's cache: a shared subterm (in one bank) met twice is instantiated once, so the work is the size of
+   the term as a graph, not as a tree (a superposition of a long axiom into itself makes trees exponential) */
+static int *IMR; static unsigned *IMS; static long IMC;
+static int inst_memo_get(int t, int b) { long k = (long)t * NBANK + b; return k < IMC && IMS[k] == IST ? IMR[k] : -1; }
+static void inst_memo_put(int t, int b, int r) {
+    long k = (long)t * NBANK + b;
+    if (k >= IMC) { long nc = IMC ? IMC : 1 << 16; while (nc <= k) nc *= 2; IMR = xrealloc(IMR, nc * sizeof(int)); IMS = xrealloc(IMS, nc * sizeof(unsigned)); memset(IMS + IMC, 0, (nc - IMC) * sizeof(unsigned)); IMC = nc; }
+    IMS[k] = IST; IMR[k] = r;
+}
 static int inst(int t, int b) {
     deref(&t, &b);
     if (ISVAR(t)) { int v = VNO(t); if (RMAP[b][v] < 0) { if (RMN >= MAXV) { RMOVER = 1; return mkvar(0); } RMAP[b][v] = RMN; RMB[RMN] = b; RMV[RMN] = v; RMN++; } return mkvar(RMAP[b][v]); }
-    if (T[t].gr) return t; int a[64]; for (int i = 0; i < T[t].n; i++) a[i] = inst(ARG(t, i), b); return mk(T[t].f, T[t].n, a);
+    if (T[t].gr) return t; int r = inst_memo_get(t, b); if (r >= 0) return r;
+    int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = inst(ARG(t, i), b); r = mk(T[t].f, T[t].n, a); inst_memo_put(t, b, r); return r;
 }
 static int inst_rep(int t, int b, const int *path, int len, int r, int rb) {   /* t with the subterm at path replaced by r */
     if (len == 0) return inst(r, rb);
-    int a[64]; for (int i = 0; i < T[t].n; i++) a[i] = i == path[0] ? inst_rep(ARG(t, i), b, path + 1, len - 1, r, rb) : inst(ARG(t, i), b);
+    int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = i == path[0] ? inst_rep(ARG(t, i), b, path + 1, len - 1, r, rb) : inst(ARG(t, i), b);
     return mk(T[t].f, T[t].n, a);
 }
 
@@ -113,9 +132,38 @@ static int inst_rep(int t, int b, const int *path, int len, int r, int rb) {   /
 #define KLT 2
 #define KEQ 3
 static int VC[MAXV]; static int VT[4096], NVT;
+/* each shared term's variables with their counts, worked out once from its arguments' (a sorted list of
+   (variable, count) pairs), so the KBO variable condition costs the number of distinct variables, not
+   the size of the term as a tree */
+static long *VOFF; static int *VLEN; static long CVOFF;
+static int *VP; static long NVP, CVP;
+static void vvec(int t, int **out, int *len) {
+    if (t >= CVOFF) { long nc = CVOFF ? CVOFF : 1 << 16; while (nc <= t) nc *= 2; VOFF = xrealloc(VOFF, nc * sizeof(long)); VLEN = xrealloc(VLEN, nc * sizeof(int)); for (long i = CVOFF; i < nc; i++) VOFF[i] = -1; CVOFF = nc; }
+    if (VOFF[t] < 0) {
+        int tmpv[2 * MAXV], n = 0;
+        for (int i = 0; i < T[t].n; i++) {
+            int a = ARG(t, i); if (T[a].gr) continue;
+            int one[2], *av, al;
+            if (ISVAR(a)) { one[0] = VNO(a); one[1] = 1; av = one; al = 1; } else { vvec(a, &av, &al); }
+            for (int k = 0; k < al; k++) {   /* merge into tmpv (sorted by variable) */
+                int v = av[2 * k], c = av[2 * k + 1], p = 0;
+                while (p < n && tmpv[2 * p] < v) p++;
+                if (p < n && tmpv[2 * p] == v) { tmpv[2 * p + 1] = satadd(tmpv[2 * p + 1], c); continue; }
+                if (n >= MAXV) continue;
+                memmove(tmpv + 2 * p + 2, tmpv + 2 * p, (size_t)(n - p) * 2 * sizeof(int)); tmpv[2 * p] = v; tmpv[2 * p + 1] = c; n++;
+            }
+            if (!ISVAR(a)) av = NULL;   /* VP may have moved */
+        }
+        while (NVP + 2 * n >= CVP) { CVP = CVP ? CVP * 2 : 1 << 16; VP = xrealloc(VP, CVP * sizeof(int)); }
+        VOFF[t] = NVP; VLEN[t] = n; memcpy(VP + NVP, tmpv, (size_t)n * 2 * sizeof(int)); NVP += 2 * n;
+    }
+    *out = VP + VOFF[t]; *len = VLEN[t];
+}
 static void vbal(int t, int d) {
     if (ISVAR(t)) { int v = VNO(t); if (v < MAXV) { if (VC[v] == 0 && NVT < 4096) VT[NVT++] = v; VC[v] += d; } return; }
-    if (T[t].gr) return; for (int i = 0; i < T[t].n; i++) vbal(ARG(t, i), d);
+    if (T[t].gr) return;
+    int *vv, n; vvec(t, &vv, &n);
+    for (int k = 0; k < n; k++) { int v = vv[2 * k]; if (v < MAXV) { if (VC[v] == 0 && NVT < 4096) VT[NVT++] = v; VC[v] += d * vv[2 * k + 1]; } }
 }
 static int prec_gt(int f, int g) {   /* equality least; then by arity, then by fewer occurrences, then by index */
     if (f == EQ) return 0; if (g == EQ) return 1;
@@ -143,20 +191,21 @@ typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew;
 static clause *C; static int NC, CC;
 static char *LS; static int *LA; static char *LE; static long NL, CL;   /* sign, atom, eligible */
 static int *PATHS; static long NPATH, CPATH;
-static int SELON = 1, RATIO = 4;
+static int SELON = 1, RATIO = 4, GOALPICKS = 1, KBOW = 0;
 static char **LEMPROOF; static int NLEM, CLEM;   /* lemma proofs, as text */
+static long MAXGIVEN = 1L << 62;
 static long AGE, GIVEN, GENERATED, KEPT, SUBSUMED, REWRITES;
-static uint64_t tmask(int t, uint64_t m) { if (ISVAR(t)) return m; m |= 1ULL << (T[t].f & 63); for (int i = 0; i < T[t].n; i++) m = tmask(ARG(t, i), m); return m; }
+static uint64_t tmask(int t, uint64_t m) { return m | T[t].mask; }
 /* the weight that orders the passive queue (not the term order): a symbol of the conjecture counts 2,
    any other 3, a variable 2; a positive literal half again as heavy (E's conjecture-relative weights) */
-static int term_ew(int t) { if (ISVAR(t)) return 2; int w = SY[T[t].f].conj ? 2 : 3; for (int i = 0; i < T[t].n; i++) w += term_ew(ARG(t, i)); return w; }
+static int term_ew(int t) { return T[t].ew; }
 static int clause_ew(int c);
 static int new_clause(int n, const char *sg, const int *at, int nv, char rule, int p1, int p2, int a, int b, int d, int e, const int *path, int plen) {
     GROW(C, NC, CC);
     while (NL + n >= CL) { CL = CL ? CL * 2 : 1 << 16; LS = xrealloc(LS, CL); LA = xrealloc(LA, CL * sizeof(int)); LE = xrealloc(LE, CL); }
     int id = NC++; clause *c = &C[id]; memset(c, 0, sizeof *c);
     c->n = n; c->l0 = (int)NL; c->nv = nv; c->rule = rule; c->p1 = p1; c->p2 = p2; c->a = a; c->b = b; c->d = d; c->e = e; c->sel = -1; c->name = -1; c->age = AGE++;
-    int w = 0; uint64_t m = 0; for (int i = 0; i < n; i++) { LS[NL + i] = sg[i]; LA[NL + i] = at[i]; LE[NL + i] = 1; w += T[at[i]].w; m = tmask(at[i], m); }
+    int w = 0; uint64_t m = 0; for (int i = 0; i < n; i++) { LS[NL + i] = sg[i]; LA[NL + i] = at[i]; LE[NL + i] = 1; w = satadd(w, T[at[i]].w); m = tmask(at[i], m); }
     NL += n; c->w = w; c->mask = m;
     c->goal = (p1 >= 0 && C[p1].goal) || (p2 >= 0 && C[p2].goal);
     c->ew = clause_ew(id);
@@ -168,7 +217,7 @@ static int new_clause(int n, const char *sg, const int *at, int nv, char rule, i
 #define AT(c, i) LA[C[c].l0 + (i)]
 #define EL(c, i) LE[C[c].l0 + (i)]
 #define ISEQ(t) (T[t].f == EQ)
-static int clause_ew(int c) { int w = 0; for (int i = 0; i < C[c].n; i++) { int x = term_ew(AT(c, i)); w += SG(c, i) ? (3 * x) / 2 : x; } return w; }
+static int clause_ew(int c) { int w = 0; for (int i = 0; i < C[c].n; i++) { int x = term_ew(AT(c, i)); w = satadd(w, SG(c, i) ? (3 * x) / 2 : x); } return w; }
 #define ISLAB(c, i) (SY[T[AT(c, i)].f].nm >= 0)   /* a split name: a label, never part of an inference */
 static int NNM, CNM; static int *NMSYM, *NMDEF, *NMCOMPP, *NMCOMPN; static char *MODEL, *PHASE; static signed char *ASG;
 static int lab_var(int c, int i) { return SY[T[AT(c, i)].f].nm; }
@@ -190,9 +239,22 @@ static int ms_gt(const int *m, int nm, const int *n, int nn) {   /* multiset m >
     return 1;
 }
 static int lit_gt(int s1, int a1, int s2, int a2) { int m[4], n[4]; int nm = lit_elems(s1, a1, m), nn = lit_elems(s2, a2, n); return ms_gt(m, nm, n, nn); }
+static int nvars_of(int t) { if (ISVAR(t)) return 1; if (T[t].gr) return 0; int n = 0; for (int i = 0; i < T[t].n; i++) n += nvars_of(ARG(t, i)); return n; }
 static void set_elig(int c) {   /* selection and maximal literals, before any substitution */
     clause *x = &C[c]; x->sel = -1;
-    if (SELON) { int best = -1, bw = -1; for (int i = 0; i < x->n; i++) if (!SG(c, i) && !ISLAB(c, i) && T[AT(c, i)].w > bw) { bw = T[AT(c, i)].w; best = i; } x->sel = best; }
+    if (SELON) {   /* 1: heaviest negative literal; 2: the same, only in clauses with a positive literal; 3: a negative
+                      literal with fewest variables (ground first), heaviest among those */
+        int pos = 0; for (int i = 0; i < x->n; i++) if (SG(c, i) && !ISLAB(c, i)) pos = 1;
+        if (SELON != 2 || pos) {
+            int best = -1, bw = -1, bv = 1 << 30;
+            for (int i = 0; i < x->n; i++) {
+                if (SG(c, i) || ISLAB(c, i)) continue;
+                int w = T[AT(c, i)].w, v = SELON == 3 ? nvars_of(AT(c, i)) : 0;
+                if (v < bv || (v == bv && w > bw)) { bv = v; bw = w; best = i; }
+            }
+            x->sel = best;
+        }
+    }
     for (int i = 0; i < x->n; i++) {
         if (ISLAB(c, i)) { EL(c, i) = 0; continue; }
         int el = 1; for (int j = 0; j < x->n && el; j++) if (j != i && !ISLAB(c, j) && lit_gt(SG(c, j), AT(c, j), SG(c, i), AT(c, i))) el = 0; EL(c, i) = el;
@@ -215,21 +277,40 @@ static int finish(char rule, int p1, int p2, int a, int b, int d, int e, const i
     return new_clause(n, sg, at, nv, rule, p1, p2, a, b, d, e, path, plen);
 }
 
+/* the same, for literals already in the parent's variables (a rewrite step): no renaming, nv as given */
+static int finish_keep(char rule, int p1, int p2, int a, int b, int d, int e, const int *path, int plen, int nv) {
+    if (NN >= 4096) return -1;
+    char sg[4096]; int at[4096], n = 0;
+    for (int i = 0; i < NN; i++) { int dup = 0; for (int j = 0; j < n && !dup; j++) if (sg[j] == NSG[i] && at[j] == NAT[i]) dup = 1; if (!dup) { sg[n] = NSG[i]; at[n] = NAT[i]; n++; } }
+    GENERATED++;
+    return new_clause(n, sg, at, nv, rule, p1, p2, a, b, d, e, path, plen);
+}
+static int replace_path(int t, const int *path, int len, int r) {   /* t with the subterm at path replaced by r */
+    if (len == 0) return r;
+    int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = ARG(t, i);
+    a[path[0]] = replace_path(ARG(t, path[0]), path + 1, len - 1, r); return mk(T[t].f, T[t].n, a);
+}
+
 /* ---------------- simplification */
 static int **DEMOD; static int *NDEMOD, *CDEMOD; static int DEMODCAP;   /* unit equations, by the top symbol of the side that rewrites */
 static int *ACT; static long NACT, CACT;
+static int *IRR; static long CIRR; static int EPOCH = 1;
 static void add_demod(int c, int d) {
     int l = ARG(AT(c, 0), d); if (ISVAR(l)) return; int f = T[l].f;
     if (f >= DEMODCAP) { int nc = DEMODCAP ? DEMODCAP : 64; while (nc <= f) nc *= 2; DEMOD = xrealloc(DEMOD, nc * sizeof(int *)); NDEMOD = xrealloc(NDEMOD, nc * sizeof(int)); CDEMOD = xrealloc(CDEMOD, nc * sizeof(int));
         for (int i = DEMODCAP; i < nc; i++) { DEMOD[i] = NULL; NDEMOD[i] = CDEMOD[i] = 0; } DEMODCAP = nc; }
-    GROW(DEMOD[f], NDEMOD[f], CDEMOD[f]); DEMOD[f][NDEMOD[f]++] = c * 2 + d;
+    GROW(DEMOD[f], NDEMOD[f], CDEMOD[f]); DEMOD[f][NDEMOD[f]++] = c * 2 + d; EPOCH++;
 }
 static int RWPATH[256], RWLEN;
 /* find a rewritable subterm of t: returns the encoded demodulator, the result in *out, the path in RWPATH */
+/* terms known to be in normal form under the current rules: stamped with the rule epoch, which moves on
+   whenever a rule is added, so normalizing a big term costs about its size, not its size squared */
 static int rewrite_at(int t, int depth, int *out) {
     if (ISVAR(t) || depth >= 255) return -1;
+    if (IRRON && t < CIRR && IRR[t] == EPOCH) return -1;
     for (int i = 0; i < T[t].n; i++) { RWPATH[depth] = i; int r = rewrite_at(ARG(t, i), depth + 1, out); if (r >= 0) return r; }
-    int f = T[t].f; if (f >= DEMODCAP) return -1;
+    int f = T[t].f;
+    if (f >= DEMODCAP) goto irreducible;
     for (int k = 0; k < NDEMOD[f]; k++) {
         int code = DEMOD[f][k], c = code / 2, d = code % 2; if (C[c].st != 2) continue;
         int e = AT(c, 0), l = ARG(e, d), r = ARG(e, 1 - d);
@@ -239,6 +320,10 @@ static int rewrite_at(int t, int depth, int *out) {
         if (kbo(t, rr) != KGT) continue;   /* only rewrite to something smaller */
         RWLEN = depth; *out = rr; return code;
     }
+irreducible:
+    if (NOSTAMP || !IRRON) return -1;
+    if (t >= CIRR) { long nc = CIRR ? CIRR : 1 << 16; while (nc <= t) nc *= 2; IRR = xrealloc(IRR, nc * sizeof(int)); memset(IRR + CIRR, 0, (nc - CIRR) * sizeof(int)); CIRR = nc; }
+    IRR[t] = EPOCH;
     return -1;
 }
 /* unit clauses, for simplify-reflect: a literal that an active unit contradicts (an instance of the
@@ -286,13 +371,13 @@ static int simplify(int c) {   /* the clause after simplification, or -1 when it
         for (int i = 0; i < xn && done; i++) {
             int rr, code = rewrite_at(AT(c, i), 0, &rr);
             if (code < 0) continue;
-            int u = code / 2, d = code % 2; REWRITES++;
+            int u = code / 2, d = code % 2; if ((++REWRITES & 255) == 0) halt_check(); if (HALT) break;
+            /* the rewritten clause in place: the rule's right side is already in the clause's own variables (it
+               binds no new one), so only the path down to the rewritten subterm is built anew, and the other
+               literals stay the shared terms they were */
             NN = 0;
-            for (int j = 0; j < xn; j++) {
-                if (j != i) { push_lit(SG(c, j), inst(AT(c, j), 0)); continue; }
-                push_lit(SG(c, j), inst_rep(AT(c, j), 0, RWPATH, RWLEN, rr, 0));
-            }
-            int nc = finish(R_SUP, u, c, 0, i, d, 0, RWPATH, RWLEN); if (nc < 0) return -1; GENERATED--; c = nc; done = 0;
+            for (int j = 0; j < xn; j++) push_lit(SG(c, j), j == i ? replace_path(AT(c, j), RWPATH, RWLEN, rr) : AT(c, j));
+            int nc = finish_keep(R_SUP, u, c, 0, i, d, 0, RWPATH, RWLEN, C[c].nv); if (nc < 0) return -1; GENERATED--; c = nc; done = 0;
         }
         if (!done) continue;
         for (int i = 0; i < xn && done; i++) {
@@ -364,7 +449,8 @@ static int hpop(int *h, long *n, int (*lt)(int, int)) {
 static int REFUTED = -1;
 static int MAXKEPT = 3000000;
 static int *PEND; static long NPEND, CPEND;
-static void keep(int c) { if (c >= 0) { GROW(PEND, NPEND, CPEND); PEND[NPEND++] = c; } }   /* simplified later, with no bindings live */
+static void keep(int c) { if (c >= 0) { GROW(PEND, NPEND, CPEND); PEND[NPEND++] = c; } if ((++HALTCHK & 1023) == 0) halt_check(); }
+static void halt_check(void) { if (now_s() > DEADLINE) HALT = 1; }   /* simplified later, with no bindings live */
 static int all_labels(int c); static void add_pcl(int c);
 static void keep_now(int c) {
     if (c < 0 || REFUTED >= 0) return;
@@ -374,16 +460,23 @@ static void keep_now(int c) {
     C[s].st = 1; KEPT++; push_passive(s);
 }
 static void flush(void) { for (long i = 0; i < NPEND; i++) keep_now(PEND[i]); NPEND = 0; }
+static int occurs_in(int v, int t) { if (t == v) return 1; if (ISVAR(t) || T[t].gr) return 0; for (int i = 0; i < T[t].n; i++) if (occurs_in(v, ARG(t, i))) return 1; return 0; }
 static int PSTK[256];
 /* superposition: positive equation i of x (bank 0), side d, into every eligible literal of y (bank 1) */
 static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
-    if (ISVAR(t) || REFUTED >= 0 || depth >= 255) return;
+    if (ISVAR(t) || (REFUTED >= 0 || HALT) || depth >= 255) return;
     if (depth > 0) {
         int e = AT(x, i), l = ARG(e, d), r = ARG(e, 1 - d);
         int m = NTR;
-        if (T[l].f == T[t].f && unify(l, 0, t, 1)) {
+        if ((ISVAR(l) || T[l].f == T[t].f) && unify(l, 0, t, 1)) {
             inst_reset(); int li = inst(l, 0), ri = inst(r, 0); inst_reset();
-            if (kbo(ri, li) != KGT && li != ri) {
+            int ok = kbo(ri, li) != KGT && li != ri;
+            int ya = AT(y, j);
+            if (SIDEON && ok && ISEQ(ya)) {   /* the side rewritten into must not be the smaller side once instantiated (superposition's ordering condition) */
+                int si = inst(ARG(ya, PSTK[0]), 1), oi = inst(ARG(ya, 1 - PSTK[0]), 1); inst_reset();
+                if (kbo(oi, si) == KGT) ok = 0;
+            }
+            if (ok) {
                 NN = 0;
                 for (int k = 0; k < C[y].n; k++) push_lit(SG(y, k), k == j ? inst_rep(AT(y, k), 1, PSTK, depth, r, 0) : inst(AT(y, k), 1));
                 for (int k = 0; k < C[x].n; k++) if (k != i) push_lit(SG(x, k), inst(AT(x, k), 0));
@@ -392,19 +485,22 @@ static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
         }
         undo_to(m);
     }
-    for (int k = 0; k < T[t].n; k++) { PSTK[depth] = k; sup_pos(x, i, d, y, j, ARG(t, k), depth + 1); }
+    for (int k = 0; k < T[t].n; k++) {
+        if (SIDEON && depth == 0 && ISEQ(t) && kbo(ARG(t, 1 - k), ARG(t, k)) == KGT) continue;   /* never into the smaller side of an oriented equation */
+        PSTK[depth] = k; sup_pos(x, i, d, y, j, ARG(t, k), depth + 1);
+    }
 }
 static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, y in bank 1 */
-    for (int i = 0; i < C[x].n && REFUTED < 0; i++) {
+    for (int i = 0; i < C[x].n && (REFUTED < 0 && !HALT); i++) {
         if (!elig_from(x, i)) continue;
         int a = AT(x, i);
         if (ISEQ(a)) {
             for (int d = 0; d < 2; d++) {
-                int l = ARG(a, d), r = ARG(a, 1 - d); if (ISVAR(l) || kbo(r, l) == KGT) continue;
+                int l = ARG(a, d), r = ARG(a, 1 - d); if (kbo(r, l) == KGT || (ISVAR(l) && (!VARSUP || occurs_in(l, r)))) continue;   /* a variable side too (X = Y, X = c) */
                 for (int j = 0; j < C[y].n; j++) if (elig_into(y, j)) sup_pos(x, i, d, y, j, AT(y, j), 0);
             }
         } else {
-            for (int j = 0; j < C[y].n && REFUTED < 0; j++) {
+            for (int j = 0; j < C[y].n && (REFUTED < 0 && !HALT); j++) {
                 if (SG(y, j) || !elig_into(y, j) || T[AT(y, j)].f != T[a].f) continue;
                 int m = NTR;
                 if (unify(a, 0, AT(y, j), 1)) {
@@ -419,7 +515,7 @@ static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, 
     }
 }
 static void infer_self(int g) {
-    for (int j = 0; j < C[g].n && REFUTED < 0; j++) {
+    for (int j = 0; j < C[g].n && (REFUTED < 0 && !HALT); j++) {
         int a = AT(g, j);
         if (!SG(g, j) && ISEQ(a) && elig_into(g, j)) {   /* equality resolution */
             int m = NTR;
@@ -427,7 +523,7 @@ static void infer_self(int g) {
             undo_to(m);
         }
         if (!elig_from(g, j)) continue;
-        for (int k = 0; k < C[g].n && REFUTED < 0; k++) {
+        for (int k = 0; k < C[g].n && (REFUTED < 0 && !HALT); k++) {
             if (k == j || !SG(g, k)) continue; int b = AT(g, k);
             if (T[b].f == T[a].f) {   /* factoring */
                 int m = NTR;
@@ -474,8 +570,8 @@ static int term_p(void) {
         for (int i = 0; i < CNV; i++) if (!strcmp(CVN[i], k->s)) return mkvar(i);
         if (CNV == MAXV) die("clause has too many variables"); CVN[CNV] = k->s; return mkvar(CNV++);
     }
-    int a[64], n = 0;
-    if (at_("(")) { TI++; do { if (n == 64) die("arity above 64"); a[n++] = term_p(); } while (at_(",") && ++TI); expect(")"); }
+    int a[MAXARITY], n = 0;
+    if (at_("(")) { TI++; do { if (n == MAXARITY) die("arity above 256"); a[n++] = term_p(); } while (at_(",") && ++TI); expect(")"); }
     return mk(sym_of(k->s, n), n, a);
 }
 static char *readall(const char *path) {
@@ -610,8 +706,8 @@ static int jterm(void) {
         if (JVN >= MAXV) { JBAD = 1; return mkvar(0); } JVNAME[JVN] = v; JVMAP[JVN] = JVN; JVN++; return mkvar(JVN - 1); }
     if (*JP != '[') { JBAD = 1; return mkvar(0); } JP++;
     if (!jstr(name, sizeof name)) return mkvar(0);
-    int a[64], n = 0; jws();
-    while (*JP == ',') { JP++; if (n == 64) { JBAD = 1; return mkvar(0); } a[n++] = jterm(); jws(); }
+    int a[MAXARITY], n = 0; jws();
+    while (*JP == ',') { JP++; if (n == MAXARITY) { JBAD = 1; return mkvar(0); } a[n++] = jterm(); jws(); }
     if (*JP != ']') { JBAD = 1; return mkvar(0); } JP++;
     if (!strcmp(name, "=") && n == 2) { if (EQ < 0) EQ = sym_of("=", 2); return mk(EQ, 2, a); }
     return mk(sym_of(name, n), n, a);
@@ -651,12 +747,22 @@ static void backward(int g) {
     for (long i = 0; i < NACT; i++) {
         int a = ACT[i]; if (a == g || C[a].st != 2) continue;
         if (subsumes(g, a)) { C[a].st = 4; BSUB++; continue; }
+        if (BREFL && C[g].n == 1 && !ISLAB(g, 0)) {   /* a literal of a that g contradicts goes (backward simplify-reflect) */
+            int hit = 0;
+            for (int k = 0; k < C[a].n && !hit; k++) {
+                if (ISLAB(a, k)) continue;
+                if (ISEQ(AT(g, 0)) ? (ISEQ(AT(a, k)) && (reflect_try(g * 2, SG(a, k), AT(a, k)) || reflect_try(g * 2 + 1, SG(a, k), AT(a, k))))
+                                   : reflect_try(g * 2, SG(a, k), AT(a, k))) hit = 1;
+            }
+            if (hit) { C[a].st = 4; BDEM++; keep_now(a); if ((REFUTED >= 0 || HALT)) return; continue; }
+        }
         if (!unit_eq) continue;
-        int hit = 0; C[a].st = 4;   /* a may not rewrite itself */
+        int hit = 0; C[a].st = 4; NOSTAMP = 1;   /* a may not rewrite itself; what is irreducible without a's rule is not stamped */
         for (int k = 0; k < C[a].n && !hit; k++) { int rr; if (rewrite_at(AT(a, k), 0, &rr) >= 0) hit = 1; }
+        NOSTAMP = 0;
         if (!hit) { C[a].st = 2; continue; }
         BDEM++; keep_now(a);
-        if (REFUTED >= 0) return;
+        if ((REFUTED >= 0 || HALT)) return;
     }
     if (NACT > 64) { long j = 0; for (long i = 0; i < NACT; i++) if (C[ACT[i]].st == 2) ACT[j++] = ACT[i]; NACT = j; }
 }
@@ -805,11 +911,19 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--proof-json") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "--nosel")) SELON = 0;
         else if (!strcmp(argv[i], "--ratio") && i + 1 < argc) RATIO = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--noside")) SIDEON = 0;   /* also superpose into the smaller side (unrestricted paramodulation: redundant, sometimes a shorter way) */
         else if (!strcmp(argv[i], "--maxkept") && i + 1 < argc) MAXKEPT = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--maxgiven") && i + 1 < argc) MAXGIVEN = atol(argv[++i]);
         else if (!strcmp(argv[i], "--lib") && i + 1 < argc) LIBPATH = argv[++i];
         else if (!strcmp(argv[i], "--axioms-only")) AXONLY = 1;
         else if (!strcmp(argv[i], "--noback")) BACKON = 0;
         else if (!strcmp(argv[i], "--nosplit")) SPLITON = 0;
+        else if (!strcmp(argv[i], "--sel") && i + 1 < argc) SELON = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--goal") && i + 1 < argc) GOALPICKS = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--kbow")) KBOW = 1;
+        else if (!strcmp(argv[i], "--novarsup")) VARSUP = 0;
+        else if (!strcmp(argv[i], "--noirr")) IRRON = 0;
+        else if (!strcmp(argv[i], "--nobrefl")) BREFL = 0;
         else if (!strcmp(argv[i], "--harvest") && i + 1 < argc) HARVEST = argv[++i];
         else if (!strcmp(argv[i], "--hlits") && i + 1 < argc) HLITS = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--hw") && i + 1 < argc) HWMAX = atoi(argv[++i]);
@@ -824,19 +938,31 @@ int main(int argc, char **argv) {
     if (LIBPATH) load_lemmas(LIBPATH);
     for (long i = 0; i < nprob; i++) for (int k = 0; k < C[INPUTS[i]].n; k++) count_syms(AT(INPUTS[i], k));
     for (long i = 0; i < nprob; i++) if (C[INPUTS[i]].goal) for (int k = 0; k < C[INPUTS[i]].n; k++) mark_conj(AT(INPUTS[i], k));
+    for (int t = 0; t < NT; t++) {   /* conjecture symbols are known now: the input terms' queue weights again (arguments have smaller ids) */
+        if (ISVAR(t)) continue; int ew = SY[T[t].f].conj ? 2 : 3; for (int i = 0; i < T[t].n; i++) ew = satadd(ew, T[ARG(t, i)].ew); T[t].ew = ew;
+    }
     for (long i = 0; i < NINPUTS; i++) C[INPUTS[i]].ew = clause_ew(INPUTS[i]);
+    if (KBOW) {   /* E's invfreqrank: a rarer symbol weighs more in the term order (1 to 4); weights are set before search */
+        int *ord = xmalloc(NSY * sizeof(int)), no = 0;
+        for (int f = 0; f < NSY; f++) if (f != EQ && SY[f].nm < 0) ord[no++] = f;
+        for (int i = 1; i < no; i++) { int x = ord[i], j = i; while (j > 0 && SY[ord[j - 1]].freq < SY[x].freq) { ord[j] = ord[j - 1]; j--; } ord[j] = x; }
+        for (int r = 0; r < no; r++) SY[ord[r]].kw = 1 + (no > 1 ? (r * 3) / (no - 1) : 0);
+        free(ord);
+        for (int t = 0; t < NT; t++) { if (ISVAR(t)) continue; int w = SY[T[t].f].kw; for (int i = 0; i < T[t].n; i++) w = satadd(w, T[ARG(t, i)].w); T[t].w = w; }
+        for (int c = 0; c < NC; c++) { int w = 0; for (int i = 0; i < C[c].n; i++) w = satadd(w, T[AT(c, i)].w); C[c].w = w; }
+    }
     for (long i = 0; i < NINPUTS && REFUTED < 0; i++) {
         int c = INPUTS[i]; if (C[c].n == 0) { REFUTED = c; break; }
         int s = simplify(c); if (s < 0) continue; if (C[s].n == 0) { REFUTED = s; break; }
         C[s].st = 1; KEPT++; push_passive(s);
     }
-    long pick = 0; int timeout = 0;
+    long pick = 0; int timeout = 0; DEADLINE = t0 + limit;
     while (REFUTED < 0) {
-        if ((GIVEN & 15) == 0 && now_s() - t0 > limit) { timeout = 1; break; }
+        if (HALT || ((GIVEN & 15) == 0 && now_s() - t0 > limit)) { timeout = 1; break; }
         if (MODEL_DIRTY) { sat_update(); if (REFUTED >= 0) break; }
-        if (KEPT > MAXKEPT) { timeout = 1; break; }
-        long ph = pick++ % (RATIO + 2);   /* one from the goal-first queue, RATIO by weight, one by age */
-        int g = ph == 0 ? hpop(HG, &NHG, lessg) : ph == RATIO + 1 ? hpop(HA, &NHA, lessa) : hpop(HW, &NHW, lessw);
+        if (KEPT > MAXKEPT || GIVEN >= MAXGIVEN) { timeout = 1; break; }
+        long ph = pick++ % (RATIO + GOALPICKS + 1);   /* GOALPICKS from the goal-first queue, RATIO by weight, one by age */
+        int g = ph < GOALPICKS ? hpop(HG, &NHG, lessg) : ph == RATIO + GOALPICKS ? hpop(HA, &NHA, lessa) : hpop(HW, &NHW, lessw);
         if (g < 0) g = hpop(HW, &NHW, lessw);
         if (g < 0) break;   /* saturated, but with pruning that may lose completeness: no answer */
         if (C[g].st != 1) continue;
@@ -856,7 +982,7 @@ int main(int argc, char **argv) {
         if (C[g].n == 1 && !ISLAB(g, 0)) add_unit(g);
         if (BACKON) backward(g);
         infer_self(g); flush();
-        for (long i = 0; i < NACT && REFUTED < 0; i++) {
+        for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) {
             int a = ACT[i]; if (C[a].st != 2) continue;
             infer_pair(g, a); flush();
             if (a != g) { infer_pair(a, g); flush(); }
