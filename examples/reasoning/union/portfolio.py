@@ -1,4 +1,5 @@
-"""Run the native prover, Vampire and E side by side and keep the first proof that checks.
+"""Run the native provers (Horn and general clause), Vampire and E side by side and keep the first
+proof that checks.
 
 A native proof goes to its own checker. A Vampire or E proof is replayed step by step through the
 native prover (replay.py) and the result goes to check_hyp.py, so every proof this reports is checked
@@ -12,9 +13,10 @@ Costs, reported honestly: the three run at once, so CPU time is up to three time
 peak memory is up to the sum of their peaks (rss_sum_kib); a single solver uses one core and its own
 peak.
 
-usage: portfolio.py PROBLEM.p ROOT [--limit S] [--proof-json OUT] [--solvers native,vampire,eprover] [--replay-extra S]
+usage: portfolio.py PROBLEM.p ROOT [--limit S] [--proof-json OUT] [--solvers native,sup,vampire,eprover,z3core] [--replay-extra S]
                     [--stagger S] [--delay NAME=S] [--no-zygote] [--front-spent S --front-note TEXT (from ufront)]
-env: VAMPIRE, EPROVER, HORNC (native driver), HYPER (native prover used for replay), MEMRUN
+env: VAMPIRE, EPROVER, HORNC (native driver), HYPER (native prover used for replay), SUP (native general-clause
+     prover), SUP_LIB (its lemma file, LITS<tab>PROOF lines, each proof checked again), MEMRUN
 prints one JSON line: status, winner, wall, rss_sum_kib, rss_max_kib, proof_steps, ...
 """
 import json
@@ -44,6 +46,7 @@ VAMPIRE = os.environ.get("VAMPIRE", "vampire")
 EPROVER = os.environ.get("EPROVER", "eprover")
 HORNC = os.environ.get("HORNC", os.path.join(REASON, "native", "horn"))
 HYPER = os.environ.get("HYPER", os.path.join(REASON, "native", "hyper"))
+SUP = os.environ.get("SUP", os.path.join(REASON, "native", "supsched"))   # native general-clause prover, strategy schedule
 
 
 def tree_rss(roots):
@@ -139,12 +142,25 @@ def check(prob, root, pf, checker="check_hyp.py", timeout=None):
     return c.returncode == 0 and "CHECKED" in c.stdout
 
 
+def sup_lemmas(prob, root, tmp):
+    """the lemmas of the shared library (SUP_LIB, a sup_lib.py JSONL file) whose proofs start from
+    clauses of this problem, as a file sup --lib reads; check_gen.py checks each lemma's proof again"""
+    sys.path.insert(0, os.path.join(REASON, "learn"))
+    import sup_lib
+    out = os.path.join(tmp, "lemmas.tsv")
+    try:
+        sup_lib.select(os.environ["SUP_LIB"], prob, root, out, int(os.environ.get("SUP_LIB_MAX", "200")))
+    except (OSError, ValueError, SyntaxError):
+        open(out, "w").close()
+    return out
+
+
 def main():
     a = sys.argv[1:]
     prob, root = a[0], a[1]
     limit = float(a[a.index("--limit") + 1]) if "--limit" in a else 30
     outp = a[a.index("--proof-json") + 1] if "--proof-json" in a else None
-    solvers = (a[a.index("--solvers") + 1] if "--solvers" in a else "native,vampire,eprover,z3core").split(",")
+    solvers = (a[a.index("--solvers") + 1] if "--solvers" in a else "native,sup,vampire,eprover,z3core").split(",")
     # replaying another prover's proof may run past the solving limit by this much; the wall time reported
     # includes it
     extra = float(a[a.index("--replay-extra") + 1]) if "--replay-extra" in a else 30
@@ -161,9 +177,13 @@ def main():
         ZYGOTE = zygote.start()
     tmp = tempfile.mkdtemp()
     npf = os.path.join(tmp, "native.json")
+    spf = os.path.join(tmp, "sup.json")
     L = str(max(1, math.ceil(limit)))   # solvers take whole seconds; the deadline below stays exact
     cmds = {"native": [HORNC, prob, "--root", root, "--proof-json", npf],   # the cutoff below stops it
             "vampire": [VAMPIRE, "--mode", "casc", "-t", L, "--include", root, prob],
+            # our own superposition prover on general clauses; its proofs go straight to check_gen.py
+            "sup": [SUP, prob, "--root", root, "--limit", L, "--proof-json", spf]
+            + (["--lib", sup_lemmas(prob, root, tmp)] if os.environ.get("SUP_LIB") and "sup" in solvers else []),
             "eprover": [EPROVER, "--auto", "-s", "--proof-object", f"--cpu-limit={L}", "--tptp3-in", prob],
             # Z3 picks the clauses (its unsat core), Vampire proves from them; replayed as a Vampire proof
             "z3core": [sys.executable, os.path.join(HERE, "z3core.py"), prob, root, L]}
@@ -253,6 +273,9 @@ def main():
         info = {}
         if name == "native":
             ok, why, pf = check(prob, root, npf, native_checker(out), left()), "native checker", npf
+        elif name == "sup":
+            ok, why, pf = check(prob, root, spf, "check_gen.py", left()), "general checker", spf
+            info["general_clauses"] = True
         else:
             try:
                 try:

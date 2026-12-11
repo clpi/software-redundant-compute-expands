@@ -176,7 +176,7 @@ at Horn problems.
   superposition (also E's simultaneous form), equality resolution and factoring, subsumption weakening,
   chains of up to 24 inferences, tautologies, case splits, and AVATAR split names read as definitions.
   Every step names its literals and position; the checker computes the one unifier and never searches.
-  `tests/gen_rule.py`: 37 cases, each rule's correct step accepted and its tampered copies rejected.
+  `tests/gen_rule.py`: 44 cases (now also the `lemma` step), each rule's correct step accepted and its tampered copies rejected.
 - `union/replay_gen.py` replays E proofs by following E's own derivation term (`rw(spm(26, 26), 18)` and
   so on) between the named clauses only, and Vampire proofs by trying the named parents' literals and
   positions. Contextual literal cutting and subsumption resolution become a weakening plus a resolution.
@@ -191,7 +191,50 @@ at Horn problems.
   E proof that finished replays and checks, and 61 of the first 65 Vampire proofs. Numbers for the full
   set go to the ledger.
 
-build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c`.
+Our own prover on general clauses (`native/sup.c`, union v13). The union's own engines stopped at Horn
+clauses; `sup` proves any clause set and its proofs go straight to `check_gen.py`, with no replay.
+
+- Superposition and ordered resolution with Knuth-Bendix order and negative literal selection; forward
+  and backward demodulation and subsumption; simplify-reflect with unit clauses; equality resolution
+  and factoring. Clause selection mixes a goal-first queue (clauses descended from the negated
+  conjecture, conjecture symbols weighed lighter), a weight queue and an age queue.
+- Case splitting with names: a clause whose literals fall into parts sharing no variable becomes a
+  clause over names (one per part), and each part comes back as `~P | part`. Name literals ride along
+  in every inference and are never selected. A small DPLL over the clauses made of names alone picks
+  which names hold and freezes clauses that the choice contradicts; when no choice is left, its
+  refutation is written as resolution steps. All of it uses the `define`, `splitdef` and `comp` steps
+  `check_gen.py` already reads, so the proof is checked like any other.
+- It never answers Satisfiable. `tests/sup_smoke.py`: equality, case analysis and group problems
+  proved and checked, a satisfiable set not refuted, the theory-lemma loop, and a tampered lemma
+  rejected.
+- Shared lemma library (`learn/sup_lib.py`). `theory` saturates each set of included axiom files
+  alone (no problem's own clauses, no proof of any problem) and keeps the small clauses found, each
+  with its proof; on the group axioms it finds the standard rewrite rules (inverse of an inverse,
+  inverse of a product, and so on). `extract` keeps clauses that checked proofs derived from axioms
+  alone. `select` gives a problem the lemmas whose proofs start from its own clauses; `sup --lib`
+  starts from them and writes each as a `lemma` step carrying its whole proof, which `check_gen.py`
+  checks again, so a lemma can save search but cannot make a wrong proof pass.
+- `union/portfolio.py` runs `sup` beside the Horn engine, Vampire, E and Z3-core (`SUP_LIB` names a
+  library to select from).
+
+Measured (10 s wall, one core per solver, 4 at a time; every sup proof checked, none rejected):
+
+| set | sup | sup schedule | E 3.5.12 --auto | Vampire casc | schedule, not E | schedule or E |
+|---|---|---|---|---|---|---|
+| GRP non-Horn, 252 (development family) | 220 | 220 | 247 | 252 | 3 | 250 |
+| held out, 300 unsatisfiable CNF from 20 families sup was not developed on | 161 | 170 | 213 | 220 | 5 | 218 |
+
+`native/supsched` runs sup's default strategy for half the limit, then no literal selection, no
+splitting and an even queue mix for the rest; the union runs it. On GRP, sup went 56 (first version),
+58 (backward simplification), 220 (splitting, simplify-reflect, goal queue). The held-out list is `heldout300.txt` (seed 20261211); no family in it was looked at
+while building sup. sup is still behind E and Vampire; all three run inside the union, and the union
+keeps any proof that checks. Theory lemmas: on GRP 58 with and without; held out 161 without and 160
+with (one lost, none gained), proofs used lemmas in 60 problems, and search time over the 160 problems
+both solved fell from 65.7 s to 44.8 s. Selecting lemmas costs about 0.3 s a problem (not in those
+times), so in wall time the library is about even today.
+
+build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)

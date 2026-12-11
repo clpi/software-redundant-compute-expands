@@ -16,6 +16,8 @@ computes the one unifier there and compares; it never searches. Rules:
                                        side e of b gives other(a) != other(b) | b | rest
   {"rule": "chain", "from": [...], "chain": [steps]}  up to 24 of the above in one step
   {"rule": "subs", "from": [i]}          clause i subsumes this one (an instance of i, weakened)
+  {"rule": "lemma", "proof": [steps]}    a clause proved elsewhere and reused: its whole proof, from
+                                       this problem's clauses, is carried in the step and checked here
   {"rule": "taut"}                       a tautology: some atom both ways, or a positive t = t
   {"rule": "define", "name": P, "lits": D}  P, a new 0-ary symbol (in no clause so far), now stands
                                        for "D holds for all values of its variables"; not a clause
@@ -454,7 +456,20 @@ def check_gen(cls, steps, depth=0, have=None, nest=0):
             defs[nm] = cl
             used.add(nm)
             continue
-        if "input" in st:
+        if st.get("rule") == "lemma":
+            # a clause proved once (often on another problem) and reused here: its proof, from this
+            # problem's own clauses, comes with it and is checked again now
+            sub = st.get("proof")
+            if depth > 0 or nest >= MAX_NEST or not isinstance(sub, list) or not sub:
+                return f"REJECTED: step {n}: a lemma needs its proof, outside chains and not nested too deep", have
+            if any(not isinstance(x, dict) or x.get("rule") in ("define", "comp", "splitdef", "split") for x in sub):
+                return f"REJECTED: step {n}: a lemma proof holds plain inferences from problem clauses", have
+            err, _ = check_gen(cls, sub, 0, None, nest + 1)
+            if err:
+                return f"REJECTED: step {n}: lemma proof: {err}", have
+            if not gen_variant(cl, [lit_json(l) for l in sub[-1]["lits"]]):
+                return f"REJECTED: step {n}: the lemma is not what its proof proves", have
+        elif "input" in st:
             src = cls.get(st["input"])
             if src is None or not gen_variant(cl, src):
                 return f"REJECTED: step {n}: not a variant of problem clause {st['input']}", have
