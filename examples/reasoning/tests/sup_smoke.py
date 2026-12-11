@@ -8,6 +8,7 @@ usage: sup_smoke.py      one line per case and "N passed" at the end; exit 1 on 
 """
 import json
 import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -123,6 +124,13 @@ def main():
     open(p, "w").write(PROBLEMS["boolean_group"])
     good, note = prove(p, ["--noside"])
     report("noside_still_checks", good, note)
+    # terms that double in size each step (f(X,X)) stay within the time limit, with E's clause choice too
+    p = os.path.join(tmp, "dbl.p")
+    open(p, "w").write("cnf(a1, axiom, p(a)).\ncnf(a2, axiom, ~p(X) | p(f(X,X))).\ncnf(g, negated_conjecture, ~q(a)).\n")
+    for extra in ([], ["--heur", "e"]):
+        t0 = time.time()
+        subprocess.run([exe, p, "--limit", "2", *extra], capture_output=True, text=True, timeout=60)
+        report("doubling_terms_on_time" + ("_heur_e" if extra else ""), time.time() - t0 < 4, f"{time.time() - t0:.1f} s")
     # E's clause choice (--heur e, and a definition with other weight functions) and E's literal selections
     p = os.path.join(tmp, "cd.p")
     open(p, "w").write("cnf(cd, axiom, ~t(equivalent(X,Y)) | ~t(X) | t(Y)).\n"

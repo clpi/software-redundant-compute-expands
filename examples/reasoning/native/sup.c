@@ -579,8 +579,10 @@ static int dt_gen_t(int nd) {
 }
 /* unit equations as rewrite rules, filed by the side that rewrites (code = clause * 2 + side) */
 static int DMROOT = -1;
+static int *DMBIG; static long NDMBIG, CDMBIG;   /* rules whose left side is too long for the tree: always tried */
 static void dm_add(int code) {
     if (DMROOT < 0) DMROOT = dt_new();
+    if (T[ARG(AT(code / 2, 0), code % 2)].w > QMAX / 2) { GROW(DMBIG, NDMBIG, CDMBIG); DMBIG[NDMBIG++] = code; return; }
     int nd = dt_insert_path(DMROOT, ARG(AT(code / 2, 0), code % 2));
     dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
     x->cl[x->ncl++] = code;
@@ -606,14 +608,26 @@ static int demod_lookup(int t, int *code, int *rr) {   /* 1: found; 0: none; -1:
     GSN = 0; GOVER = 0; GS[GSN++] = t; RW_T = t; GLEAF = rw_leaf;
     int r = dt_gen_t(DMROOT); GSN = 0;
     if (r) { *code = RW_CODE; *rr = RW_RR; return 1; }
-    return GOVER ? -1 : 0;
+    if (GOVER) return -1;
+    for (long q = 0; q < NDMBIG; q++) {   /* the long rules, by matching */
+        int cd = DMBIG[q], c = cd / 2, d = cd % 2; if (C[c].st != 2) continue;
+        int e = AT(c, 0), l = ARG(e, d), r2 = ARG(e, 1 - d);
+        int m = NTR; if (!match(l, t)) { undo_to(m); continue; }
+        if (!all_bound(r2)) { undo_to(m); continue; }
+        int x = minst(r2); undo_to(m);
+        if (kbo(t, x) != KGT) continue;
+        *code = cd; *rr = x; return 1;
+    }
+    return 0;
 }
 /* unit clauses for simplify-reflect, in a tree of their own: a literal asks for the units of the other
    sign that generalize it; an equation unit is filed both ways round (its code says which) */
 static int UDTROOT = -1;
+static int *UDTBIG; static long NUDTBIG, CUDTBIG;   /* units too long for the tree (codes): always tried */
 static void udt_add(int u) {
     if (UDTROOT < 0) UDTROOT = dt_new();
     int a = AT(u, 0), root = dt_child(UDTROOT, SG(u, 0) ? -2 : -3, 1);
+    if (T[a].w > QMAX / 2) { for (int d = 0; d < (ISEQ(a) ? 2 : 1); d++) { GROW(UDTBIG, NUDTBIG, CUDTBIG); UDTBIG[NUDTBIG++] = u * 2 + d; } return; }
     for (int d = 0; d < (ISEQ(a) ? 2 : 1); d++) {
         int nd;
         if (!ISEQ(a)) nd = dt_insert_path(root, a);
@@ -639,7 +653,9 @@ static int find_reflect_dt(int sg, int at, int *found) {   /* 1: answered (unit 
     QN = 0; QOVER = 0; q_flat(at); if (QOVER) return 0;
     UR_SG = sg; UR_AT = at; UR_FOUND = -1; FS_HIT = 0; DT_LEAF = ur_leaf;
     dt_gen(root, 0);
-    DT_LEAF = dt_try_leaf; FS_HIT = 0; *found = UR_FOUND; return 1;
+    DT_LEAF = dt_try_leaf; FS_HIT = 0; *found = UR_FOUND;
+    for (long q = 0; q < NUDTBIG && *found < 0; q++) { int cd = UDTBIG[q]; if (C[cd / 2].st == 2 && SG(cd / 2, 0) != sg && reflect_try(cd, sg, at)) *found = cd / 2; }
+    return 1;
 }
 static int fsub_lookup(int d) {
     for (long i = 0; i < NDTBIG; i++) { int a = DTBIG[i]; if (C[a].st == 2 && subsumes(a, d)) return 1; }
@@ -700,13 +716,21 @@ static int clause_prio(int c, int code) {
     case 13: return gr; case 14: return !gr; default: return 0;
     }
 }
+static double *EMEMO[EQMAX][2]; static long CEMEMO[EQMAX][2];   /* weight of each shared subterm per queue and polarity: a term's weight never changes */
 static double eq_term(const equeue *q, int t, int top, int neg) {
     if (ISVAR(t)) return neg && q->nvw >= 0 ? q->nvw : q->vw;
+    int k = (int)(q - EQS);
+    if (!top && t < CEMEMO[k][neg] && EMEMO[k][neg][t] >= 0) return EMEMO[k][neg][t];
     int f = T[t].f; double w;
     if (top) w = SY[f].conj && q->cpw >= 0 ? q->cpw : q->pw;
     else { double b = neg && q->nfw >= 0 ? q->nfw : (SY[f].arity == 0 ? q->cw : q->fw); w = SY[f].conj && q->cfw >= 0 ? q->cfw : b; }
     if (SY[f].conj && q->cfw < 0) w *= q->cm;
-    for (int i = 0; i < T[t].n; i++) w += eq_term(q, ARG(t, i), 0, neg); return w;
+    for (int i = 0; i < T[t].n; i++) w += eq_term(q, ARG(t, i), 0, neg);
+    if (!top && w >= 0) {
+        if (t >= CEMEMO[k][neg]) { long nc = CEMEMO[k][neg] ? CEMEMO[k][neg] : 1 << 16; while (nc <= t) nc *= 2; EMEMO[k][neg] = xrealloc(EMEMO[k][neg], nc * sizeof(double)); for (long i = CEMEMO[k][neg]; i < nc; i++) EMEMO[k][neg][i] = -1; CEMEMO[k][neg] = nc; }
+        EMEMO[k][neg][t] = w;
+    }
+    return w;
 }
 static double eq_weight(const equeue *q, int c, const char *mx) {
     double tot = 0;
