@@ -98,6 +98,32 @@ def main():
     good, note = prove(p)
     report("right_only_variable_not_a_rewrite", good, note)
 
+    # a long single axiom superposed into itself (TPTP LAT092-1's): instances are copied as shared terms,
+    # the variable condition of the term order is read from cached counts, and rewriting builds only the
+    # path it changes, so this takes well under a second (it timed out at 10 s before)
+    p = os.path.join(tmp, "lat.p")
+    open(p, "w").write("cnf(ax, axiom, join(meet(join(meet(A,B),meet(B,join(A,B))),C),meet(join(meet(A,join(join(meet(B,D),"
+                       "meet(E,B)),B)),meet(join(meet(B,meet(meet(join(B,D),join(E,B)),B)),meet(F,join(B,meet(meet(join(B,D),"
+                       "join(E,B)),B)))),join(A,join(join(meet(B,D),meet(E,B)),B)))),join(join(meet(A,B),meet(B,join(A,B))),C))) = B).\n"
+                       "cnf(g, negated_conjecture, meet(a,a) != a).\n")
+    pf = p + ".json"
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "8", "--proof-json", pf], capture_output=True, text=True, timeout=60).stdout
+    good = "Unsatisfiable" in out
+    if good:
+        c = subprocess.run([sys.executable, os.path.join(REASON, "check_gen.py"), p, pf, "--root", tmp], capture_output=True, text=True, timeout=300)
+        good = "CHECKED" in c.stdout
+    report("long_self_superposition", good, out.strip().splitlines()[-1] if out.strip() else "")
+    # X = Y with X only on one side: superposition from a variable side (LCL133-1 needed it)
+    p = os.path.join(tmp, "varside.p")
+    open(p, "w").write("cnf(a1, axiom, X = c | p(X)).\ncnf(a2, axiom, ~p(a)).\ncnf(a3, axiom, ~p(b)).\ncnf(g, negated_conjecture, a != b).\n")
+    good, note = prove(p)
+    report("variable_side_superposition", good, note)
+    # the side rule off (--noside: superposition into the smaller side too) still refutes and checks
+    p = os.path.join(tmp, "noside.p")
+    open(p, "w").write(PROBLEMS["boolean_group"])
+    good, note = prove(p, ["--noside"])
+    report("noside_still_checks", good, note)
+
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")
     open(p, "w").write("cnf(s1, axiom, p(a)).\ncnf(s2, axiom, ~p(b)).\n")

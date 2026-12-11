@@ -1,18 +1,23 @@
 #!/bin/bash
-# sup with a strategy schedule: the default strategy for half the limit, then three others for the rest
-# (no literal selection, no splitting, an even goal/weight/age mix). Stops at the first refutation,
-# whose proof is the one --proof-json names; every strategy's proof goes to check_gen.py the same way.
-# usage: supsched PROBLEM.p [sup options] --limit S ...   (env SUP: the sup binary)
-SUP=${SUP_BIN:-$(dirname "$0")/sup}
+# sup with a strategy schedule. The slices come from native/sup.schedule (lines FRACTION<tab>OPTIONS,
+# built from measured runs by learn/sup_schedule.py; SUP_SCHED names another file). Each slice is a fresh
+# run of sup for that fraction of the limit. Stops at the first refutation, whose proof is the one
+# --proof-json names; every strategy's proof goes to check_gen.py the same way.
+# usage: supsched PROBLEM.p [sup options] --limit S ...   (env SUP_BIN: the sup binary)
+D=$(cd "$(dirname "$0")" && pwd)
+SUP=${SUP_BIN:-$D/sup}
+SCHED=${SUP_SCHED:-$D/sup.schedule}
 args=(); L=30
 while [ $# -gt 0 ]; do
   if [ "$1" = --limit ]; then L=$2; shift 2; else args+=("$1"); shift; fi
 done
+if [ -r "$SCHED" ]; then mapfile -t slices < <(grep -v '^#' "$SCHED" | grep .)
+else slices=($'0.5\t' $'0.2\t--nosel' $'0.15\t--nosplit' $'0.15\t--ratio 1'); fi
 last=""; t0=$(date +%s.%N)
 # the reported seconds are the whole schedule's, not the last strategy's
 fix() { el=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.4f", b - a }'); sed "s/^% secs [0-9.]*/% secs $el/"; }
-for slice in "0.5:" "0.2:--nosel" "0.15:--nosplit" "0.15:--ratio 1"; do
-  f=${slice%%:*}; opt=${slice#*:}
+for slice in "${slices[@]}"; do
+  f=${slice%%$'\t'*}; opt=${slice#*$'\t'}; [ "$opt" = "$slice" ] && opt=""
   t=$(awk -v l="$L" -v f="$f" 'BEGIN { printf "%.2f", l * f }')
   out=$("$SUP" "${args[@]}" --limit "$t" $opt)
   last=$out
