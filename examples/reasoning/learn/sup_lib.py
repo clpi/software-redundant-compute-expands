@@ -88,7 +88,9 @@ def extract(root, listfile, pdir, out, max_lits=2, max_per=40):
             def parents(st):
                 return [x for x in st.get("from", []) if isinstance(x, str) and x in byid]
             for st in steps:
-                if "input" in st:
+                if st.get("rule") in ("define", "comp", "splitdef", "split"):
+                    pure[st["id"]] = False   # a definition is no theorem, and a lemma proof holds plain inferences only
+                elif "input" in st:
                     pure[st["id"]] = st["input"] in ax
                 elif st.get("rule") == "lemma":
                     pure[st["id"]] = input_names(st.get("proof", []), set()) <= ax
@@ -142,8 +144,7 @@ def theory(root, listfile, out, secs=20, hlits=1, hw=12, sup=None):
         if inc:
             sets.setdefault(tuple(inc), p)
     added = 0
-    tmp = tempfile.mkdtemp()
-    with open(out, "a") as f:
+    with tempfile.TemporaryDirectory() as tmp, open(out, "a") as f:
         for inc, p in sorted(sets.items()):
             stub = os.path.join(tmp, "theory.p")
             with open(stub, "w") as g:

@@ -183,7 +183,7 @@ def main():
             "vampire": [VAMPIRE, "--mode", "casc", "-t", L, "--include", root, prob],
             # our own superposition prover on general clauses; its proofs go straight to check_gen.py
             "sup": [SUP, prob, "--root", root, "--limit", L, "--proof-json", spf]
-            + (["--lib", sup_lemmas(prob, root, tmp)] if os.environ.get("SUP_LIB") else []),
+            + (["--lib", sup_lemmas(prob, root, tmp)] if os.environ.get("SUP_LIB") and "sup" in solvers else []),
             "eprover": [EPROVER, "--auto", "-s", "--proof-object", f"--cpu-limit={L}", "--tptp3-in", prob],
             # Z3 picks the clauses (its unsat core), Vampire proves from them; replayed as a Vampire proof
             "z3core": [sys.executable, os.path.join(HERE, "z3core.py"), prob, root, L]}

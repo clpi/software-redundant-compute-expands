@@ -6,6 +6,7 @@ the lemma proofs checked again inside the proof.
 
 usage: sup_smoke.py      one line per case and "N passed" at the end; exit 1 on any failure
 """
+import json
 import os
 import subprocess
 import sys
@@ -78,6 +79,17 @@ def main():
         good, note = prove(p)
         report(name, good, note)
 
+    # two parts that subsume each other but are not variants must get two names (the checker wants a
+    # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
+    p = os.path.join(tmp, "names.p")
+    open(p, "w").write("cnf(c1, negated_conjecture, p(X,X) | q(X,X) | p(X,Y) | s(Z)).\n"
+                       "cnf(c2, negated_conjecture, p(X,X) | q(X,X) | q(X,Y) | s(Z)).\n"
+                       "cnf(c3, axiom, ~s(a)).\ncnf(c4, axiom, ~p(U,V)).\ncnf(c5, axiom, ~q(U,V)).\n")
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--ratio", "0"], capture_output=True, text=True).stdout
+    report("non_variant_parts_get_own_names", " names 3 " in out, out.strip().splitlines()[-1] if out.strip() else "")
+    good, note = prove(p, ["--ratio", "0"])
+    report("non_variant_parts_proof_checks", good, note)
+
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")
     open(p, "w").write("cnf(s1, axiom, p(a)).\ncnf(s2, axiom, ~p(b)).\n")
@@ -109,6 +121,24 @@ def main():
         open(q, "w").write("include('Axioms/G.ax').\ncnf(goal, negated_conjecture, multiply(a, b) != multiply(b, a)).\n")
         good, note = prove(q, ["--lib", bad])
         report("tampered_lemma_rejected", not good, note)
+    # lemmas taken from a checked proof that splits: a definition is no theorem, so no lemma may carry one
+    open(os.path.join(tmp, "Axioms", "S.ax"), "w").write(
+        "cnf(s1, negated_conjecture, p(a) | q(a)).\ncnf(s2, axiom, ~p(a)).\ncnf(s3, axiom, ~q(a) | r(a)).\n")
+    os.makedirs(os.path.join(tmp, "Problems", "S"), exist_ok=True)
+    sp = os.path.join(tmp, "Problems", "S", "S001-1.p")
+    open(sp, "w").write("include('Axioms/S.ax').\ncnf(g, negated_conjecture, ~r(a)).\n")
+    good, note = prove(sp, ["--ratio", "0"])   # goal queue first: the clause splits before units simplify it
+    pdir = os.path.join(tmp, "pdir")
+    os.makedirs(pdir, exist_ok=True)
+    os.replace(sp + ".json", os.path.join(pdir, "Problems_S_S001-1.p.json"))
+    lst = os.path.join(tmp, "list.txt")
+    open(lst, "w").write("Problems/S/S001-1.p\n")
+    lib = os.path.join(tmp, "lib.jsonl")
+    subprocess.run([sys.executable, os.path.join(REASON, "learn", "sup_lib.py"), "extract", tmp, lst, pdir, lib],
+                   capture_output=True, text=True, timeout=60)
+    rows = [json.loads(x) for x in open(lib)] if os.path.exists(lib) else []
+    bad = [r for r in rows if any(st.get("rule") in ("define", "comp", "splitdef", "split") for st in r["proof"])]
+    report("extract_skips_definitions", good and not bad, f"{len(rows)} lemmas, {len(bad)} with definitions")
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
 

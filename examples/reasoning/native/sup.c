@@ -318,6 +318,23 @@ static int sub_rec(int s, int k, int d) {
     }
     return 0;
 }
+/* s and d are variants: a one-to-one literal map and a one-to-one variable renaming (the checker's
+   test for a part and its name's definition; mutual subsumption is weaker) */
+static int var_rec(int s, int k, int d, uint64_t used) {
+    if (k == C[s].n) {
+        int vals[MAXV], nv = 0;
+        for (int v = 0; v < MAXV && v < 512; v++) { int u = BT[MB][v]; if (u < 0) continue; if (!ISVAR(u)) return 0; for (int q = 0; q < nv; q++) if (vals[q] == u) return 0; vals[nv++] = u; }
+        return 1;
+    }
+    int sg = SG(s, k), a = AT(s, k);
+    for (int j = 0; j < C[d].n; j++) {
+        if ((used >> j) & 1 || SG(d, j) != sg) continue; int b = AT(d, j); if (T[b].f != T[a].f || T[b].w != T[a].w) continue;
+        int m = NTR; if (match(a, b) && var_rec(s, k + 1, d, used | (1ULL << j))) { undo_to(m); return 1; } undo_to(m);
+        if (ISEQ(a)) { m = NTR; if (match(ARG(a, 0), ARG(b, 1)) && match(ARG(a, 1), ARG(b, 0)) && var_rec(s, k + 1, d, used | (1ULL << j))) { undo_to(m); return 1; } undo_to(m); }
+    }
+    return 0;
+}
+static int variant(int s, int d) { return C[s].n == C[d].n && C[s].n <= 64 && C[s].w == C[d].w && var_rec(s, 0, d, 0); }
 static int subsumes(int s, int d) {
     if (C[s].n > C[d].n || C[s].w > C[d].w || (C[s].mask & ~C[d].mask)) return 0;
     return sub_rec(s, 0, d);
@@ -462,6 +479,7 @@ static int term_p(void) {
 static char *readall(const char *path) {
     FILE *f = fopen(path, "rb"); if (!f) return NULL;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n < 0) { fclose(f); return NULL; }
     char *b = xmalloc(n + 1); if (fread(b, 1, n, f) != (size_t)n) die("read"); b[n] = 0; fclose(f); return b;
 }
 static int AXONLY;   /* --axioms-only: read only included files, to harvest theory lemmas */
@@ -674,7 +692,7 @@ static int part_name(int n, const char *sg, const int *at, int nv) {
         for (int v = 0; v < NNM; v++) { int d = NMDEF[v]; if (C[d].n == 1 && AT(d, 0) == at[0]) return 2 * v + (SG(d, 0) == sg[0]); }
     }
     int tmp = new_clause(n, sg, at, nv, R_DEFINE, -1, -1, 0, 0, 0, 0, NULL, 0);
-    for (int v = 0; v < NNM; v++) { int d = NMDEF[v]; if (C[d].n == n && C[d].w == C[tmp].w && C[d].mask == C[tmp].mask && subsumes(d, tmp) && subsumes(tmp, d)) return 2 * v + 1; }
+    for (int v = 0; v < NNM; v++) { int d = NMDEF[v]; if (C[d].n == n && C[d].w == C[tmp].w && C[d].mask == C[tmp].mask && variant(d, tmp)) return 2 * v + 1; }
     return 2 * new_name(tmp) + 1;
 }
 static void make_comp(int code) {
