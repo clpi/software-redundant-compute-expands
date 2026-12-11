@@ -90,6 +90,14 @@ def main():
     good, note = prove(p, ["--ratio", "0"])
     report("non_variant_parts_proof_checks", good, note)
 
+    # an equation with a variable only on its right is no rewrite rule: rewriting with it would carry that
+    # variable into the rewritten clause under another clause's name (the checker rejected such proofs)
+    p = os.path.join(tmp, "rhsvar.p")
+    open(p, "w").write("cnf(a1, axiom, add(X,n) = add(Y,n)).\ncnf(a2, axiom, q(add(m(Y),n),Y)).\n"
+                       "cnf(g, negated_conjecture, ~q(add(a,n),b)).\n")
+    good, note = prove(p)
+    report("right_only_variable_not_a_rewrite", good, note)
+
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")
     open(p, "w").write("cnf(s1, axiom, p(a)).\ncnf(s2, axiom, ~p(b)).\n")
