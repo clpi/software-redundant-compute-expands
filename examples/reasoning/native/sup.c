@@ -332,8 +332,9 @@ typedef struct { int *v; int n, c; } ivec;
 static ivec *UPR, *UEQ; static int UCAP; static ivec UEV;
 static void iv_push(ivec *x, int k) { GROW(x->v, x->n, x->c); x->v[x->n++] = k; }
 static void ucap(int f) { if (f < UCAP) return; int nc = UCAP ? UCAP : 64; while (nc <= f) nc *= 2; UPR = xrealloc(UPR, nc * sizeof(ivec)); UEQ = xrealloc(UEQ, nc * sizeof(ivec)); memset(UPR + UCAP, 0, (nc - UCAP) * sizeof(ivec)); memset(UEQ + UCAP, 0, (nc - UCAP) * sizeof(ivec)); UCAP = nc; }
+static void udt_add(int u);
 static void add_unit(int u) {
-    int a = AT(u, 0);
+    int a = AT(u, 0); udt_add(u);
     if (!ISEQ(a)) { ucap(T[a].f); iv_push(&UPR[T[a].f], u * 2); return; }
     for (int d = 0; d < 2; d++) { int sd = ARG(a, d); if (ISVAR(sd)) { iv_push(&UEV, u * 2 + d); continue; } ucap(T[sd].f); iv_push(&UEQ[T[sd].f], u * 2 + d); }
 }
@@ -346,7 +347,9 @@ static int reflect_try(int code, int sg, int at) {
     if (ok && d == 1) { int m2 = NTR; if (unify(e, 0, at, 1)) ok = 0; undo_to(m2); }   /* the checker tries the unflipped unifier first */
     return ok;
 }
+static int find_reflect_dt(int sg, int at, int *found);
 static int find_reflect(int sg, int at) {
+    int fu; if (find_reflect_dt(sg, at, &fu)) return fu;
     if (!ISEQ(at)) { int f = T[at].f; if (f >= UCAP) return -1; for (int k = 0; k < UPR[f].n; k++) if (reflect_try(UPR[f].v[k], sg, at)) return UPR[f].v[k] / 2; return -1; }
     int s0 = ARG(at, 0);
     if (!ISVAR(s0) && T[s0].f < UCAP) { ivec *x = &UEQ[T[s0].f]; for (int k = 0; k < x->n; k++) if (reflect_try(x->v[k], sg, at)) return x->v[k] / 2; }
@@ -354,6 +357,7 @@ static int find_reflect(int sg, int at) {
     return -1;
 }
 static int subsumes(int s, int d);
+static int fsub_lookup(int d);
 static int simplify(int c) {   /* the clause after simplification, or -1 when it goes */
     for (int round = 0; round < 1000; round++) {
         int xn = C[c].n;
@@ -391,7 +395,7 @@ static int simplify(int c) {   /* the clause after simplification, or -1 when it
         break;
     }
     if (C[c].n == 0) return c;
-    for (long i = 0; i < NACT; i++) { int a = ACT[i]; if (C[a].st == 2 && subsumes(a, c)) { SUBSUMED++; return -1; } }
+    if (fsub_lookup(c)) { SUBSUMED++; return -1; }
     return c;
 }
 /* s subsumes d: one matching sends every literal of s to a literal of d of the same sign */
@@ -425,6 +429,120 @@ static int variant(int s, int d) { return C[s].n == C[d].n && C[s].n <= 64 && C[
 static int subsumes(int s, int d) {
     if (C[s].n > C[d].n || C[s].w > C[d].w || (C[s].mask & ~C[d].mask)) return 0;
     return sub_rec(s, 0, d);
+}
+/* forward subsumption index: a discrimination tree. Each active clause is filed under one literal (its most
+   specific one), as the sign, the predicate and the arguments in preorder, every variable written as one
+   wildcard. A new clause d asks, for each of its literals, for the filed literals that generalize it
+   (a wildcard skips a whole subterm of d's literal); only those clauses are tried by matching, and every
+   clause that could subsume d is among them. An equation of d is asked both ways round. */
+#define DT_STAR (-1000000)
+typedef struct { int *sym, *kid; int n, c; int *cl, ncl, ccl; } dtnode;
+static dtnode *DT; static int NDT, CDT;
+static int dt_new(void) { GROW(DT, NDT, CDT); memset(&DT[NDT], 0, sizeof(dtnode)); return NDT++; }
+static int dt_child(int nd, int sy, int make) {
+    for (int i = 0; i < DT[nd].n; i++) if (DT[nd].sym[i] == sy) return DT[nd].kid[i];
+    if (!make) return -1;
+    int k = dt_new();
+    if (DT[nd].n == DT[nd].c) { DT[nd].c = DT[nd].c ? DT[nd].c * 2 : 2; DT[nd].sym = xrealloc(DT[nd].sym, DT[nd].c * sizeof(int)); DT[nd].kid = xrealloc(DT[nd].kid, DT[nd].c * sizeof(int)); }
+    DT[nd].sym[DT[nd].n] = sy; DT[nd].kid[DT[nd].n] = k; DT[nd].n++; return k;
+}
+#define QMAX 8192
+static int QS[QMAX], QE[QMAX], QN, QOVER;   /* the query literal in preorder: symbol, and the index after its subterm */
+static void q_flat(int t) {
+    if (QN >= QMAX) { QOVER = 1; return; }
+    int me = QN++; QS[me] = ISVAR(t) ? DT_STAR - 1 - VNO(t) : T[t].f;   /* a variable of d is a constant here */
+    if (!ISVAR(t)) for (int i = 0; i < T[t].n && !QOVER; i++) q_flat(ARG(t, i));
+    QE[me] = QN;
+}
+static int dt_insert_path(int nd, int t) {
+    if (ISVAR(t)) return dt_child(nd, DT_STAR, 1);
+    nd = dt_child(nd, T[t].f, 1);
+    for (int i = 0; i < T[t].n; i++) nd = dt_insert_path(nd, ARG(t, i));
+    return nd;
+}
+static int DTROOT = -1;
+static int *DTBIG; static long NDTBIG, CDTBIG;   /* clauses whose filed literal is too long for the tree: always tried */
+static int lit_spec(int t) { return T[t].gr ? T[t].w : T[t].w; }
+static void fsub_add(int c) {
+    if (C[c].n == 0) return;
+    if (DTROOT < 0) DTROOT = dt_new();
+    int bi = 0; for (int i = 1; i < C[c].n; i++) if (lit_spec(AT(c, i)) > lit_spec(AT(c, bi))) bi = i;
+    int at = AT(c, bi);
+    if (T[at].w > QMAX / 2) { GROW(DTBIG, NDTBIG, CDTBIG); DTBIG[NDTBIG++] = c; return; }
+    int nd = dt_child(DTROOT, SG(c, bi) ? -2 : -3, 1);
+    nd = dt_insert_path(nd, at);
+    dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
+    x->cl[x->ncl++] = c;
+}
+static long FSUB_PROBES;
+static int FS_D, FS_HIT;
+static void dt_try_leaf(int nd) {
+    dtnode *x = &DT[nd]; int w = 0;
+    for (int q = 0; q < x->ncl && !FS_HIT; q++) {
+        int a = x->cl[q]; if (C[a].st != 2) continue; x->cl[w++] = a;   /* drop clauses no longer active */
+        FSUB_PROBES++; if (subsumes(a, FS_D)) { FS_HIT = 1; for (int r = q + 1; r < x->ncl; r++) x->cl[w++] = x->cl[r]; }
+    }
+    x->ncl = w;
+}
+static void (*DT_LEAF)(int) = dt_try_leaf;
+static void dt_gen(int nd, int qi) {   /* filed literals that generalize the query from position qi on */
+    if (FS_HIT) return;
+    if (qi == QN) { if (DT[nd].ncl) DT_LEAF(nd); return; }
+    int st = dt_child(nd, DT_STAR, 0); if (st >= 0) dt_gen(st, QE[qi]);
+    if (QS[qi] >= 0) { int k = dt_child(nd, QS[qi], 0); if (k >= 0) dt_gen(k, qi + 1); }
+}
+/* unit clauses for simplify-reflect, in a tree of their own: a literal asks for the units of the other
+   sign that generalize it; an equation unit is filed both ways round (its code says which) */
+static int UDTROOT = -1;
+static void udt_add(int u) {
+    if (UDTROOT < 0) UDTROOT = dt_new();
+    int a = AT(u, 0), root = dt_child(UDTROOT, SG(u, 0) ? -2 : -3, 1);
+    for (int d = 0; d < (ISEQ(a) ? 2 : 1); d++) {
+        int nd;
+        if (!ISEQ(a)) nd = dt_insert_path(root, a);
+        else { nd = dt_child(root, EQ, 1); nd = dt_insert_path(nd, ARG(a, d)); nd = dt_insert_path(nd, ARG(a, 1 - d)); }
+        dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
+        x->cl[x->ncl++] = u * 2 + d;
+    }
+}
+static int UR_SG, UR_AT, UR_FOUND;
+static int reflect_try(int code, int sg, int at);
+static void ur_leaf(int nd) {
+    dtnode *x = &DT[nd]; int w = 0;
+    for (int q = 0; q < x->ncl && !FS_HIT; q++) {
+        int code = x->cl[q]; if (C[code / 2].st != 2) continue; x->cl[w++] = code;
+        if (reflect_try(code, UR_SG, UR_AT)) { FS_HIT = 1; UR_FOUND = code / 2; for (int r = q + 1; r < x->ncl; r++) x->cl[w++] = x->cl[r]; }
+    }
+    x->ncl = w;
+}
+static int find_reflect_dt(int sg, int at, int *found) {   /* 1: answered (unit in *found, or -1); 0: too long, use the lists */
+    *found = -1; if (UDTROOT < 0) return 1;
+    if (T[at].w >= QMAX) return 0;
+    int root = dt_child(UDTROOT, sg ? -3 : -2, 0); if (root < 0) return 1;
+    QN = 0; QOVER = 0; q_flat(at); if (QOVER) return 0;
+    UR_SG = sg; UR_AT = at; UR_FOUND = -1; FS_HIT = 0; DT_LEAF = ur_leaf;
+    dt_gen(root, 0);
+    DT_LEAF = dt_try_leaf; FS_HIT = 0; *found = UR_FOUND; return 1;
+}
+static int fsub_lookup(int d) {
+    for (long i = 0; i < NDTBIG; i++) { int a = DTBIG[i]; if (C[a].st == 2 && subsumes(a, d)) return 1; }
+    if (DTROOT < 0) return 0;
+    FS_D = d; FS_HIT = 0;
+    for (int i = 0; i < C[d].n && !FS_HIT; i++) {
+        int at = AT(d, i), root = dt_child(DTROOT, SG(d, i) ? -2 : -3, 0); if (root < 0) continue;
+        for (int o = 0; o < (ISEQ(at) ? 2 : 1) && !FS_HIT; o++) {
+            QN = 0; QOVER = T[at].w >= QMAX;   /* the tree size is known: no flattening of a literal too long to walk */
+            if (QOVER) {}
+            else if (o == 0) q_flat(at);
+            else { QS[QN] = T[at].f; int me = QN++; q_flat(ARG(at, 1)); q_flat(ARG(at, 0)); QE[me] = QN; }
+            if (QOVER) {   /* too long to walk: try every active clause */
+                for (long k = 0; k < NACT && !FS_HIT; k++) { int a = ACT[k]; if (C[a].st == 2 && subsumes(a, d)) FS_HIT = 1; }
+                break;
+            }
+            dt_gen(root, 0);
+        }
+    }
+    return FS_HIT;
 }
 
 /* ---------------- passive queues */
@@ -742,6 +860,23 @@ static void load_lemmas(const char *path) {
 static int BACKON = 1; static long BSUB, BDEM;
 /* backward simplification: the new active clause g removes active clauses it subsumes, and, when it is a
    unit equation, rewrites active clauses it applies to (the rewritten clause goes back to passive) */
+static unsigned *BVIS; static long CBVIS; static unsigned BVSTAMP;
+static int by_rule(int t, int g) {   /* some subterm of t rewrites by unit equation g (as add_demod files it) */
+    if (ISVAR(t)) return 0;
+    if (t >= CBVIS) { long nc = CBVIS ? CBVIS : 1 << 16; while (nc <= t) nc *= 2; BVIS = xrealloc(BVIS, nc * sizeof(unsigned)); memset(BVIS + CBVIS, 0, (nc - CBVIS) * sizeof(unsigned)); CBVIS = nc; }
+    if (BVIS[t] == BVSTAMP) return 0; BVIS[t] = BVSTAMP;
+    for (int i = 0; i < T[t].n; i++) if (by_rule(ARG(t, i), g)) return 1;
+    int e = AT(g, 0), o = kbo(ARG(e, 0), ARG(e, 1));
+    for (int d = 0; d < 2; d++) {
+        if ((d == 0 && o == KLT) || (d == 1 && o == KGT)) continue;
+        int l = ARG(e, d), r = ARG(e, 1 - d); if (ISVAR(l) || T[l].f != T[t].f) continue;
+        int m = NTR; if (!match(l, t)) { undo_to(m); continue; }
+        if (!all_bound(r)) { undo_to(m); continue; }
+        int rr = minst(r); undo_to(m);
+        if (kbo(t, rr) == KGT) return 1;
+    }
+    return 0;
+}
 static void backward(int g) {
     int unit_eq = C[g].n == 1 && SG(g, 0) && ISEQ(AT(g, 0));
     for (long i = 0; i < NACT; i++) {
@@ -757,10 +892,12 @@ static void backward(int g) {
             if (hit) { C[a].st = 4; BDEM++; keep_now(a); if ((REFUTED >= 0 || HALT)) return; continue; }
         }
         if (!unit_eq) continue;
-        int hit = 0; C[a].st = 4; NOSTAMP = 1;   /* a may not rewrite itself; what is irreducible without a's rule is not stamped */
-        for (int k = 0; k < C[a].n && !hit; k++) { int rr; if (rewrite_at(AT(a, k), 0, &rr) >= 0) hit = 1; }
-        NOSTAMP = 0;
-        if (!hit) { C[a].st = 2; continue; }
+        /* only g's own rule can make a reducible now (a was simplified by all the others): a's terms are
+           searched for an instance of g's rewriting side, each shared subterm once */
+        int hit = 0; BVSTAMP++;
+        for (int k = 0; k < C[a].n && !hit; k++) if (by_rule(AT(a, k), g)) hit = 1;
+        if (!hit) continue;
+        C[a].st = 4;
         BDEM++; keep_now(a);
         if ((REFUTED >= 0 || HALT)) return;
     }
@@ -973,7 +1110,7 @@ int main(int argc, char **argv) {
         if (all_labels(s)) { C[s].st = 6; add_pcl(s); continue; }
         if (try_split(s)) { C[s].st = 4; if (REFUTED >= 0) break; continue; }
         g = s; set_elig(g); C[g].st = 2; GIVEN++;
-        GROW(ACT, NACT, CACT); ACT[NACT++] = g;
+        GROW(ACT, NACT, CACT); ACT[NACT++] = g; fsub_add(g);
         if (C[g].n == 1 && SG(g, 0) && ISEQ(AT(g, 0))) {
             int e = AT(g, 0), o = kbo(ARG(e, 0), ARG(e, 1));
             if (o != KLT) add_demod(g, 0);
