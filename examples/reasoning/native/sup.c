@@ -292,6 +292,8 @@ static int replace_path(int t, const int *path, int len, int r) {   /* t with th
 }
 
 /* ---------------- simplification */
+static int demod_lookup(int t, int *code, int *rr);
+static void dm_add(int code);
 static int **DEMOD; static int *NDEMOD, *CDEMOD; static int DEMODCAP;   /* unit equations, by the top symbol of the side that rewrites */
 static int *ACT; static long NACT, CACT;
 static int *IRR; static long CIRR; static int EPOCH = 1;
@@ -299,7 +301,7 @@ static void add_demod(int c, int d) {
     int l = ARG(AT(c, 0), d); if (ISVAR(l)) return; int f = T[l].f;
     if (f >= DEMODCAP) { int nc = DEMODCAP ? DEMODCAP : 64; while (nc <= f) nc *= 2; DEMOD = xrealloc(DEMOD, nc * sizeof(int *)); NDEMOD = xrealloc(NDEMOD, nc * sizeof(int)); CDEMOD = xrealloc(CDEMOD, nc * sizeof(int));
         for (int i = DEMODCAP; i < nc; i++) { DEMOD[i] = NULL; NDEMOD[i] = CDEMOD[i] = 0; } DEMODCAP = nc; }
-    GROW(DEMOD[f], NDEMOD[f], CDEMOD[f]); DEMOD[f][NDEMOD[f]++] = c * 2 + d; EPOCH++;
+    GROW(DEMOD[f], NDEMOD[f], CDEMOD[f]); DEMOD[f][NDEMOD[f]++] = c * 2 + d; dm_add(c * 2 + d); EPOCH++;
 }
 static int RWPATH[256], RWLEN;
 /* find a rewritable subterm of t: returns the encoded demodulator, the result in *out, the path in RWPATH */
@@ -311,6 +313,9 @@ static int rewrite_at(int t, int depth, int *out) {
     for (int i = 0; i < T[t].n; i++) { RWPATH[depth] = i; int r = rewrite_at(ARG(t, i), depth + 1, out); if (r >= 0) return r; }
     int f = T[t].f;
     if (f >= DEMODCAP) goto irreducible;
+    if (NDEMOD[f] > 16) { int code, rr, ans = demod_lookup(t, &code, &rr);   /* many rules: those whose left side generalizes t, from the tree */
+      if (ans == 1) { RWLEN = depth; *out = rr; return code; }
+      if (ans == 0) goto irreducible; }
     for (int k = 0; k < NDEMOD[f]; k++) {
         int code = DEMOD[f][k], c = code / 2, d = code % 2; if (C[c].st != 2) continue;
         int e = AT(c, 0), l = ARG(e, d), r = ARG(e, 1 - d);
@@ -490,6 +495,55 @@ static void dt_gen(int nd, int qi) {   /* filed literals that generalize the que
     if (qi == QN) { if (DT[nd].ncl) DT_LEAF(nd); return; }
     int st = dt_child(nd, DT_STAR, 0); if (st >= 0) dt_gen(st, QE[qi]);
     if (QS[qi] >= 0) { int k = dt_child(nd, QS[qi], 0); if (k >= 0) dt_gen(k, qi + 1); }
+}
+/* the same retrieval walking the query term itself (no flattening): GS holds the subterms still to match */
+static int GS[QMAX], GSN, GOVER;
+static int (*GLEAF)(int);
+static int dt_gen_t(int nd) {
+    if (GSN == 0) return DT[nd].ncl ? GLEAF(nd) : 0;
+    int t = GS[--GSN], r = 0;
+    int st = dt_child(nd, DT_STAR, 0);
+    if (st >= 0) r = dt_gen_t(st);
+    if (!r && !ISVAR(t)) {
+        int k = dt_child(nd, T[t].f, 0);
+        if (k >= 0) {
+            int base = GSN;
+            if (base + T[t].n > QMAX) GOVER = 1;
+            else { for (int i = T[t].n - 1; i >= 0; i--) GS[GSN++] = ARG(t, i); r = dt_gen_t(k); GSN = base; }
+        }
+    }
+    GS[GSN++] = t; return r;
+}
+/* unit equations as rewrite rules, filed by the side that rewrites (code = clause * 2 + side) */
+static int DMROOT = -1;
+static void dm_add(int code) {
+    if (DMROOT < 0) DMROOT = dt_new();
+    int nd = dt_insert_path(DMROOT, ARG(AT(code / 2, 0), code % 2));
+    dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
+    x->cl[x->ncl++] = code;
+}
+static int RW_T, RW_CODE, RW_RR;
+static int rw_leaf(int nd) {
+    dtnode *x = &DT[nd]; int w = 0, hit = 0;
+    for (int q = 0; q < x->ncl; q++) {
+        int code = x->cl[q], c = code / 2, d = code % 2; if (C[c].st != 2 && C[c].st != 4) continue;
+        x->cl[w++] = code;   /* kept while it may come back (st 4 is a clause briefly retired) */
+        if (hit || C[c].st != 2) continue;
+        int e = AT(c, 0), l = ARG(e, d), r = ARG(e, 1 - d);
+        int m = NTR; if (!match(l, RW_T)) { undo_to(m); continue; }
+        if (!all_bound(r)) { undo_to(m); continue; }
+        int rr = minst(r); undo_to(m);
+        if (kbo(RW_T, rr) != KGT) continue;
+        hit = 1; RW_CODE = code; RW_RR = rr;
+    }
+    x->ncl = w; return hit;
+}
+static int demod_lookup(int t, int *code, int *rr) {   /* 1: found; 0: none; -1: too deep to walk, use the lists */
+    if (DMROOT < 0) return 0;
+    GSN = 0; GOVER = 0; GS[GSN++] = t; RW_T = t; GLEAF = rw_leaf;
+    int r = dt_gen_t(DMROOT); GSN = 0;
+    if (r) { *code = RW_CODE; *rr = RW_RR; return 1; }
+    return GOVER ? -1 : 0;
 }
 /* unit clauses for simplify-reflect, in a tree of their own: a literal asks for the units of the other
    sign that generalize it; an equation unit is filed both ways round (its code says which) */
