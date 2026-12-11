@@ -710,7 +710,7 @@ static double eq_term(const equeue *q, int t, int top, int neg) {
 }
 static double eq_weight(const equeue *q, int c, const char *mx) {
     double tot = 0;
-    for (int i = 0; i < C[c].n; i++) {
+    for (int i = 0; i < C[c].n && i < 4096; i++) {
         int a = AT(c, i), sg = SG(c, i); double w;
         if (ISEQ(a)) {
             double l = eq_term(q, ARG(a, 0), 0, !sg), r = eq_term(q, ARG(a, 1), 0, !sg); int k = kbo(ARG(a, 0), ARG(a, 1));
@@ -746,7 +746,7 @@ static int eq_parse(const char *d) {   /* returns the number of queues read */
     }
     return NEQ;
 }
-static long ECUR; static int EQK;   /* the queue a comparison is for */
+static int EQK;   /* the queue a comparison is for */
 static int lesse(int a, int b) {
     int k = EQK; int pa = EPRI[(long)a * NEQ + k], pb = EPRI[(long)b * NEQ + k]; if (pa != pb) return pa > pb;
     float wa = EKEY[(long)a * NEQ + k], wb = EKEY[(long)b * NEQ + k]; return wa < wb || (wa == wb && C[a].age < C[b].age);
@@ -755,7 +755,7 @@ static void push_passive(int c) {
     if (NEQ) {
         long need = ((long)c + 1) * NEQ;
         if (need > CEKEY) { long nc = CEKEY ? CEKEY : 1 << 16; while (nc < need) nc *= 2; EKEY = xrealloc(EKEY, nc * sizeof(float)); EPRI = xrealloc(EPRI, nc * sizeof(int)); CEKEY = nc; }
-        char mx[4096]; int n = C[c].n < 4096 ? C[c].n : 4096;
+        char mx[4096]; int n = C[c].n < 4096 ? C[c].n : 4096; memset(mx, 0, sizeof mx);   /* literals past 4096 count as not maximal */
         for (int i = 0; i < n; i++) { int m = 1; for (int j = 0; j < n && m; j++) if (j != i && lit_gt(SG(c, j), AT(c, j), SG(c, i), AT(c, i))) m = 0; mx[i] = (char)m; }
         for (int k = 0; k < NEQ; k++) {
             EPRI[(long)c * NEQ + k] = clause_prio(c, EQS[k].prio);
