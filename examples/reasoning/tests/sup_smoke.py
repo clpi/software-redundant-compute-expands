@@ -8,6 +8,7 @@ usage: sup_smoke.py      one line per case and "N passed" at the end; exit 1 on 
 """
 import json
 import os
+import time
 import subprocess
 import sys
 import tempfile
@@ -123,6 +124,26 @@ def main():
     open(p, "w").write(PROBLEMS["boolean_group"])
     good, note = prove(p, ["--noside"])
     report("noside_still_checks", good, note)
+    # terms that double in size each step (f(X,X)) stay within the time limit, with E's clause choice too
+    p = os.path.join(tmp, "dbl.p")
+    open(p, "w").write("cnf(a1, axiom, p(a)).\ncnf(a2, axiom, ~p(X) | p(f(X,X))).\ncnf(g, negated_conjecture, ~q(a)).\n")
+    for extra in ([], ["--heur", "e"]):
+        t0 = time.time()
+        subprocess.run([exe, p, "--limit", "2", *extra], capture_output=True, text=True, timeout=60)
+        report("doubling_terms_on_time" + ("_heur_e" if extra else ""), time.time() - t0 < 4, f"{time.time() - t0:.1f} s")
+    # E's clause choice (--heur e, and a definition with other weight functions) and E's literal selections
+    p = os.path.join(tmp, "cd.p")
+    open(p, "w").write("cnf(cd, axiom, ~t(equivalent(X,Y)) | ~t(X) | t(Y)).\n"
+                       "cnf(ax, axiom, t(equivalent(X,equivalent(X,equivalent(equivalent(Y,Z),equivalent(equivalent(Y,U),equivalent(Z,U))))))).\n"
+                       "cnf(g, negated_conjecture, ~t(equivalent(a,equivalent(a,equivalent(equivalent(b,equivalent(c,e)),equivalent(b,equivalent(equivalent(c,f),equivalent(e,f)))))))).\n")
+    good, note = prove(p, ["--heur", "e", "--nosel"])
+    report("e_clause_choice", good, note)
+    defn = "(10.PNRefinedweight(PreferGoals,1,1,1,2,2,2,0.5),10.PNRefinedweight(PreferNonGoals,2,1,1,1,2,2,2),5.OrientLMaxWeight(ConstPrio,2,1,2,1,1),1.FIFOWeight(ConstPrio))"
+    for sel in ("4", "5", "6", "7", "8"):
+        q = os.path.join(tmp, f"bg_sel{sel}.p")
+        open(q, "w").write(PROBLEMS["boolean_group"])
+        good, note = prove(q, ["--heur", defn, "--sel", sel])
+        report(f"e_selection_{sel}", good, note)
 
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")

@@ -270,8 +270,32 @@ subsumption, which the subsumption change above fixes; that change came after th
 175 does not include it. sup is still behind E and Vampire on the sealed sets; the gap to E went from 43
 to 25.
 
+E's searches inside sup (union v15). E picks a search per problem; on the 600 development problems it
+picked 77 different ones, and 77 problems E solves were solved by none of sup's 14 strategies.
+
+- `sup --heur DEF` reads E's heuristic definitions, `(N.Name(priority,args...),...)`: one passive queue
+  per part, picked N times each in turn, ordered by the priority function, then the weight, then age.
+  Clauseweight, Refinedweight, PNRefinedweight, ConjectureRelativeSymbolWeight, ConjectureSymbolWeight,
+  OrientLMaxWeight and FIFOWeight are computed as E describes them; other names weigh like
+  Refinedweight. `--heur e` is E's default definition.
+- `--sel 4` to `--sel 8` are E's SelectComplex, SelectComplexExceptUniqMaxHorn,
+  SelectComplexExceptRRHorn, SelectMaxLComplexAvoidPosPred and SelectNewComplexAHP (negative literals
+  only; where E also selects positive literals, sup does not).
+- 49 of E's configurations map to sup options (heuristic, selection, `--kbow` for invfreqrank,
+  `--nosplit` when E does not split); 24 were screened on the 77 problems (23 solved, none before), and
+  the 7 that covered them best ran on all 600 (304 to 325 each, every proof checked, none rejected).
+- The schedule is rebuilt from all 21 strategies: 378 of 600 in-sample (361 before); fitted on one half,
+  179 against 160 for the best single strategy, and 187 against 167.
+
+| sealed set | sup schedule | E 3.5.12 --auto | Vampire casc | all three | sup, neither other |
+|---|---|---|---|---|---|
+| `bench/test5.txt`, 300 (seed 20261215), sup with E's searches | 188 | 213 | 220 | 238 | 1 (HWV003-2) |
+
+On test5 the three together solve 238, one more than E and Vampire together; sup is still behind each of
+them alone (frozen hashes and logs in `reasoning/receipts-sup-v16`).
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`).
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`, `bench/test5.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)

@@ -240,11 +240,31 @@ static int ms_gt(const int *m, int nm, const int *n, int nn) {   /* multiset m >
 }
 static int lit_gt(int s1, int a1, int s2, int a2) { int m[4], n[4]; int nm = lit_elems(s1, a1, m), nn = lit_elems(s2, a2, n); return ms_gt(m, nm, n, nn); }
 static int nvars_of(int t) { if (ISVAR(t)) return 1; if (T[t].gr) return 0; int n = 0; for (int i = 0; i < T[t].n; i++) n += nvars_of(ARG(t, i)); return n; }
-static void set_elig(int c) {   /* selection and maximal literals, before any substitution */
+static int lit_diff(int at) { if (!ISEQ(at)) return T[at].w; int d = T[ARG(at, 0)].w - T[ARG(at, 1)].w; return d < 0 ? -d : d; }
+static int var_in(int v, int t) { if (ISVAR(t)) return t == v; if (T[t].gr) return 0; for (int i = 0; i < T[t].n; i++) if (var_in(v, ARG(t, i))) return 1; return 0; }
+static int vars_covered(int t, int c) {   /* every variable of t occurs in a negative literal of c */
+    if (ISVAR(t)) { for (int j = 0; j < C[c].n; j++) if (!SG(c, j) && var_in(t, AT(c, j))) return 1; return 0; }
+    if (T[t].gr) return 1; for (int i = 0; i < T[t].n; i++) if (!vars_covered(ARG(t, i), c)) return 0; return 1;
+}
+static int select_complex(int c) {   /* E's SelectComplex: a negative x != y; else the lightest ground negative; else the largest size difference */
+    int best = -1, bw = 1 << 30;
+    for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i)) continue; int a = AT(c, i); if (ISEQ(a) && ISVAR(ARG(a, 0)) && ISVAR(ARG(a, 1))) return i; }
+    for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i) || !T[AT(c, i)].gr) continue; if (T[AT(c, i)].w < bw) { bw = T[AT(c, i)].w; best = i; } }
+    if (best >= 0) return best; bw = -1;
+    for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i)) continue; int d = lit_diff(AT(c, i)); if (d > bw) { bw = d; best = i; } }
+    return best;
+}
+static void set_elig(int c) {   /* maximal literals, then selection, before any substitution */
     clause *x = &C[c]; x->sel = -1;
-    if (SELON) {   /* 1: heaviest negative literal; 2: the same, only in clauses with a positive literal; 3: a negative
-                      literal with fewest variables (ground first), heaviest among those */
-        int pos = 0; for (int i = 0; i < x->n; i++) if (SG(c, i) && !ISLAB(c, i)) pos = 1;
+    int nmax = 0, pos = 0, neg = 0;
+    for (int i = 0; i < x->n; i++) {
+        if (ISLAB(c, i)) { EL(c, i) = 0; continue; }
+        if (SG(c, i)) pos++; else neg++;
+        int el = 1; for (int j = 0; j < x->n && el; j++) if (j != i && !ISLAB(c, j) && lit_gt(SG(c, j), AT(c, j), SG(c, i), AT(c, i))) el = 0; EL(c, i) = el; nmax += el;
+    }
+    if (!SELON || !neg) return;
+    if (SELON <= 3) {   /* 1: heaviest negative literal; 2: the same, only in clauses with a positive literal; 3: a negative
+                           literal with fewest variables (ground first), heaviest among those */
         if (SELON != 2 || pos) {
             int best = -1, bw = -1, bv = 1 << 30;
             for (int i = 0; i < x->n; i++) {
@@ -254,11 +274,33 @@ static void set_elig(int c) {   /* selection and maximal literals, before any su
             }
             x->sel = best;
         }
+        return;
     }
+    int horn = pos <= 1;
+    if (SELON == 4) { x->sel = select_complex(c); return; }                         /* E's SelectComplex */
+    if (SELON == 5) { if (!(horn && nmax == 1)) x->sel = select_complex(c); return; } /* ... except a Horn clause with one maximal literal */
+    if (SELON == 6) {                                                                   /* ... except a range-restricted Horn clause */
+        int rr = horn; for (int i = 0; i < x->n && rr; i++) if (SG(c, i) && !ISLAB(c, i) && !vars_covered(AT(c, i), c)) rr = 0;
+        if (!rr) x->sel = select_complex(c); return;
+    }
+    /* 7: E's SelectMaxLComplexAvoidPosPred (only with two or more maximal literals); 8: SelectNewComplexAHP.
+       Both avoid a negative literal whose predicate also heads a positive literal. */
+    if (SELON == 7 && nmax <= 1) return;
+    long best = -1; long bk = 0;
     for (int i = 0; i < x->n; i++) {
-        if (ISLAB(c, i)) { EL(c, i) = 0; continue; }
-        int el = 1; for (int j = 0; j < x->n && el; j++) if (j != i && !ISLAB(c, j) && lit_gt(SG(c, j), AT(c, j), SG(c, i), AT(c, i))) el = 0; EL(c, i) = el;
+        if (SG(c, i) || ISLAB(c, i)) continue; int a = AT(c, i), f = T[a].f, share = 0;
+        if (!ISEQ(a)) for (int j = 0; j < x->n && !share; j++) if (SG(c, j) && !ISLAB(c, j) && T[AT(c, j)].f == f) share = 1;
+        long key;
+        if (SELON == 7) {
+            int cls = ISEQ(a) && ISVAR(ARG(a, 0)) && ISVAR(ARG(a, 1)) ? 0 : T[a].gr ? 1 : 2;
+            key = ((long)(!EL(c, i)) << 40) | ((long)share << 36) | ((long)cls << 32) | (long)(1000000 - lit_diff(a));
+        } else {
+            int cls = T[a].gr ? 0 : 1; long w2 = T[a].gr ? T[a].w : (ISEQ(a) ? (T[ARG(a, 0)].w > T[ARG(a, 1)].w ? T[ARG(a, 0)].w : T[ARG(a, 1)].w) : T[a].w);
+            key = ((long)cls << 40) | (w2 << 4) | share;
+        }
+        if (best < 0 || key < bk) { bk = key; best = i; }
     }
+    x->sel = (int)best;
 }
 static int elig_into(int c, int i) { return C[c].sel >= 0 ? i == C[c].sel : EL(c, i); }
 static int elig_from(int c, int i) { return C[c].sel < 0 && SG(c, i) && EL(c, i); }
@@ -537,8 +579,10 @@ static int dt_gen_t(int nd) {
 }
 /* unit equations as rewrite rules, filed by the side that rewrites (code = clause * 2 + side) */
 static int DMROOT = -1;
+static int *DMBIG; static long NDMBIG, CDMBIG;   /* rules whose left side is too long for the tree: always tried */
 static void dm_add(int code) {
     if (DMROOT < 0) DMROOT = dt_new();
+    if (T[ARG(AT(code / 2, 0), code % 2)].w > QMAX / 2) { GROW(DMBIG, NDMBIG, CDMBIG); DMBIG[NDMBIG++] = code; return; }
     int nd = dt_insert_path(DMROOT, ARG(AT(code / 2, 0), code % 2));
     dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
     x->cl[x->ncl++] = code;
@@ -564,14 +608,26 @@ static int demod_lookup(int t, int *code, int *rr) {   /* 1: found; 0: none; -1:
     GSN = 0; GOVER = 0; GS[GSN++] = t; RW_T = t; GLEAF = rw_leaf;
     int r = dt_gen_t(DMROOT); GSN = 0;
     if (r) { *code = RW_CODE; *rr = RW_RR; return 1; }
-    return GOVER ? -1 : 0;
+    if (GOVER) return -1;
+    for (long q = 0; q < NDMBIG; q++) {   /* the long rules, by matching */
+        int cd = DMBIG[q], c = cd / 2, d = cd % 2; if (C[c].st != 2) continue;
+        int e = AT(c, 0), l = ARG(e, d), r2 = ARG(e, 1 - d);
+        int m = NTR; if (!match(l, t)) { undo_to(m); continue; }
+        if (!all_bound(r2)) { undo_to(m); continue; }
+        int x = minst(r2); undo_to(m);
+        if (kbo(t, x) != KGT) continue;
+        *code = cd; *rr = x; return 1;
+    }
+    return 0;
 }
 /* unit clauses for simplify-reflect, in a tree of their own: a literal asks for the units of the other
    sign that generalize it; an equation unit is filed both ways round (its code says which) */
 static int UDTROOT = -1;
+static int *UDTBIG; static long NUDTBIG, CUDTBIG;   /* units too long for the tree (codes): always tried */
 static void udt_add(int u) {
     if (UDTROOT < 0) UDTROOT = dt_new();
     int a = AT(u, 0), root = dt_child(UDTROOT, SG(u, 0) ? -2 : -3, 1);
+    if (T[a].w > QMAX / 2) { for (int d = 0; d < (ISEQ(a) ? 2 : 1); d++) { GROW(UDTBIG, NUDTBIG, CUDTBIG); UDTBIG[NUDTBIG++] = u * 2 + d; } return; }
     for (int d = 0; d < (ISEQ(a) ? 2 : 1); d++) {
         int nd;
         if (!ISEQ(a)) nd = dt_insert_path(root, a);
@@ -597,7 +653,9 @@ static int find_reflect_dt(int sg, int at, int *found) {   /* 1: answered (unit 
     QN = 0; QOVER = 0; q_flat(at); if (QOVER) return 0;
     UR_SG = sg; UR_AT = at; UR_FOUND = -1; FS_HIT = 0; DT_LEAF = ur_leaf;
     dt_gen(root, 0);
-    DT_LEAF = dt_try_leaf; FS_HIT = 0; *found = UR_FOUND; return 1;
+    DT_LEAF = dt_try_leaf; FS_HIT = 0; *found = UR_FOUND;
+    for (long q = 0; q < NUDTBIG && *found < 0; q++) { int cd = UDTBIG[q]; if (C[cd / 2].st == 2 && SG(cd / 2, 0) != sg && reflect_try(cd, sg, at)) *found = cd / 2; }
+    return 1;
 }
 static int fsub_lookup(int d) {
     for (long i = 0; i < NDTBIG; i++) { int a = DTBIG[i]; if (C[a].st == 2 && subsumes(a, d)) return 1; }
@@ -631,7 +689,107 @@ static void hpush(int **h, long *n, long *c, int x, int (*lt)(int, int)) {
     while (i > 0) { long p = (i - 1) / 2; if (!lt((*h)[i], (*h)[p])) break; int t = (*h)[i]; (*h)[i] = (*h)[p]; (*h)[p] = t; i = p; }
 }
 static int hpop(int *h, long *n, int (*lt)(int, int));
-static void push_passive(int c) { hpush(&HW, &NHW, &CHW, c, lessw); hpush(&HA, &NHA, &CHA, c, lessa); hpush(&HG, &NHG, &CHG, c, lessg); }
+/* Clause choice in the style of E's heuristic definitions, "(N.Name(prio,args...),...)": each part is a queue
+   ordered by a priority (higher first), then a weight (lower first), then age, and the parts are picked in turn,
+   N times each. Weights: a symbol counts fw (a constant cw, a predicate pw, symbols of the conjecture times cm,
+   or cfw / cpw when given), a variable vw; the larger side of an equation (both sides when unordered; the atom
+   of a predicate literal) times mt, a maximal literal times ml, an unordered equation times um, a positive
+   literal times pm, and a negative literal uses nfw / nvw when given. Names other than those known below
+   weigh like Refinedweight with E's usual values. FIFOWeight is the age queue. */
+#define EQMAX 16
+typedef struct { int fifo, prio, ratio; double fw, cw, pw, vw, nfw, nvw, cm, cfw, cpw, mt, ml, um, pm; } equeue;
+static equeue EQS[EQMAX]; static int NEQ;
+static float *EKEY; static int *EPRI; static long CEKEY;
+static int *EH[EQMAX]; static long NEH[EQMAX], CEH[EQMAX];
+static int prio_code(const char *s) {
+    static const char *nm[] = {"ConstPrio", "SimulateSOS", "DeferSOS", "PreferGoals", "PreferNonGoals", "PreferHorn", "PreferNonHorn",
+        "PreferUnits", "PreferNonUnits", "PreferPositive", "PreferNegative", "ByNegLitDist", "ByLiteralNumber", "PreferGround", "PreferNonGround", 0};
+    for (int i = 0; nm[i]; i++) if (!strcmp(s, nm[i])) return i; return 0;
+}
+static int clause_prio(int c, int code) {
+    int n = C[c].n, pos = 0, neg = 0; for (int i = 0; i < n; i++) { if (ISLAB(c, i)) continue; if (SG(c, i)) pos++; else neg++; }
+    int gr = 1; for (int i = 0; i < n && gr; i++) gr = T[AT(c, i)].gr;
+    switch (code) {
+    case 1: return C[c].goal; case 2: return !C[c].goal; case 3: return pos == 0; case 4: return pos > 0;
+    case 5: return pos <= 1; case 6: return pos > 1; case 7: return pos + neg == 1; case 8: return pos + neg != 1;
+    case 9: return neg == 0; case 10: return pos == 0; case 11: return -neg; case 12: return -(pos + neg);
+    case 13: return gr; case 14: return !gr; default: return 0;
+    }
+}
+static double *EMEMO[EQMAX][2]; static long CEMEMO[EQMAX][2];   /* weight of each shared subterm per queue and polarity: a term's weight never changes */
+static double eq_term(const equeue *q, int t, int top, int neg) {
+    if (ISVAR(t)) return neg && q->nvw >= 0 ? q->nvw : q->vw;
+    int k = (int)(q - EQS);
+    if (!top && t < CEMEMO[k][neg] && EMEMO[k][neg][t] >= 0) return EMEMO[k][neg][t];
+    int f = T[t].f; double w;
+    if (top) w = SY[f].conj && q->cpw >= 0 ? q->cpw : q->pw;
+    else { double b = neg && q->nfw >= 0 ? q->nfw : (SY[f].arity == 0 ? q->cw : q->fw); w = SY[f].conj && q->cfw >= 0 ? q->cfw : b; }
+    if (SY[f].conj && q->cfw < 0) w *= q->cm;
+    for (int i = 0; i < T[t].n; i++) w += eq_term(q, ARG(t, i), 0, neg);
+    if (!top && w >= 0) {
+        if (t >= CEMEMO[k][neg]) { long nc = CEMEMO[k][neg] ? CEMEMO[k][neg] : 1 << 16; while (nc <= t) nc *= 2; EMEMO[k][neg] = xrealloc(EMEMO[k][neg], nc * sizeof(double)); for (long i = CEMEMO[k][neg]; i < nc; i++) EMEMO[k][neg][i] = -1; CEMEMO[k][neg] = nc; }
+        EMEMO[k][neg][t] = w;
+    }
+    return w;
+}
+static double eq_weight(const equeue *q, int c, const char *mx) {
+    double tot = 0;
+    for (int i = 0; i < C[c].n && i < 4096; i++) {
+        int a = AT(c, i), sg = SG(c, i); double w;
+        if (ISEQ(a)) {
+            double l = eq_term(q, ARG(a, 0), 0, !sg), r = eq_term(q, ARG(a, 1), 0, !sg); int k = kbo(ARG(a, 0), ARG(a, 1));
+            w = k == KGT ? q->mt * l + r : k == KLT ? l + q->mt * r : q->mt * (l + r) * q->um;
+        } else w = q->mt * eq_term(q, a, 1, !sg);
+        if (mx[i]) w *= q->ml; if (sg) w *= q->pm; tot += w;
+    }
+    return tot;
+}
+static void eq_add(const char *name, int prio, int ratio, const double *v, int nv) {
+    if (NEQ >= EQMAX) return; equeue *q = &EQS[NEQ++];
+    *q = (equeue){0, prio, ratio > 0 ? ratio : 1, 3, 3, 3, 2, -1, -1, 1, -1, -1, 2, 1.5, 1, 2};   /* Refinedweight(.,3,2,2,1.5,2) */
+#define A(i) (i < nv ? v[i] : 0)
+    if (!strcmp(name, "FIFOWeight")) q->fifo = 1;
+    else if (!strcmp(name, "Clauseweight")) { q->fw = q->cw = q->pw = A(0); q->vw = A(1); q->pm = A(2); q->mt = q->ml = 1; }
+    else if (!strcmp(name, "Refinedweight")) { q->fw = q->cw = q->pw = A(0); q->vw = A(1); q->mt = A(2); q->ml = A(3); q->pm = A(4); }
+    else if (!strcmp(name, "PNRefinedweight")) { q->fw = q->cw = q->pw = A(0); q->vw = A(1); q->nfw = A(2); q->nvw = A(3); q->mt = A(4); q->ml = A(5); q->pm = A(6); }
+    else if (!strcmp(name, "ConjectureRelativeSymbolWeight")) { q->cm = A(0); q->vw = A(1); q->fw = A(2); q->cw = A(3); q->pw = A(4); q->mt = A(5); q->ml = A(6); q->pm = A(7); }
+    else if (!strcmp(name, "ConjectureSymbolWeight")) { q->fw = q->cw = A(0); q->pw = A(1); q->cfw = A(2); q->cpw = A(3); q->vw = A(4); q->mt = A(5); q->ml = A(6); q->pm = A(7); }
+    else if (!strcmp(name, "OrientLMaxWeight")) { q->fw = q->cw = q->pw = A(0); q->vw = A(1); q->um = A(2); q->ml = A(3); q->pm = A(4); q->mt = 1; }
+#undef A
+}
+static int eq_parse(const char *d) {   /* returns the number of queues read */
+    NEQ = 0; const char *p = d; if (*p == '(') p++;
+    while (*p && *p != ')') {
+        int ratio = (int)strtol(p, (char **)&p, 10); if (*p == '.') p++;
+        char name[64]; int k = 0; while (*p && *p != '(' && k < 63) name[k++] = *p++; name[k] = 0; if (*p != '(') break; p++;
+        char pr[64]; k = 0; while (*p && *p != ',' && *p != ')' && k < 63) pr[k++] = *p++; pr[k] = 0;
+        double v[16]; int nv = 0;
+        while (*p == ',') { p++; if (nv < 16) v[nv++] = strtod(p, (char **)&p); else strtod(p, (char **)&p); }
+        if (*p == ')') p++; eq_add(name, prio_code(pr), ratio, v, nv);
+        if (*p == ',') p++;
+    }
+    return NEQ;
+}
+static int EQK;   /* the queue a comparison is for */
+static int lesse(int a, int b) {
+    int k = EQK; int pa = EPRI[(long)a * NEQ + k], pb = EPRI[(long)b * NEQ + k]; if (pa != pb) return pa > pb;
+    float wa = EKEY[(long)a * NEQ + k], wb = EKEY[(long)b * NEQ + k]; return wa < wb || (wa == wb && C[a].age < C[b].age);
+}
+static void push_passive(int c) {
+    if (NEQ) {
+        long need = ((long)c + 1) * NEQ;
+        if (need > CEKEY) { long nc = CEKEY ? CEKEY : 1 << 16; while (nc < need) nc *= 2; EKEY = xrealloc(EKEY, nc * sizeof(float)); EPRI = xrealloc(EPRI, nc * sizeof(int)); CEKEY = nc; }
+        char mx[4096]; int n = C[c].n < 4096 ? C[c].n : 4096; memset(mx, 0, sizeof mx);   /* literals past 4096 count as not maximal */
+        for (int i = 0; i < n; i++) { int m = 1; for (int j = 0; j < n && m; j++) if (j != i && lit_gt(SG(c, j), AT(c, j), SG(c, i), AT(c, i))) m = 0; mx[i] = (char)m; }
+        for (int k = 0; k < NEQ; k++) {
+            EPRI[(long)c * NEQ + k] = clause_prio(c, EQS[k].prio);
+            EKEY[(long)c * NEQ + k] = EQS[k].fifo ? (float)C[c].age : (float)eq_weight(&EQS[k], c, mx);
+            EQK = k; hpush(&EH[k], &NEH[k], &CEH[k], c, lesse);
+        }
+        hpush(&HA, &NHA, &CHA, c, lessa); return;
+    }
+    hpush(&HW, &NHW, &CHW, c, lessw); hpush(&HA, &NHA, &CHA, c, lessa); hpush(&HG, &NHG, &CHG, c, lessg);
+}
 static int hpop(int *h, long *n, int (*lt)(int, int)) {
     if (*n == 0) return -1; int top = h[0]; h[0] = h[--(*n)]; long i = 0;
     for (;;) { long l = 2 * i + 1, r = l + 1, m = i; if (l < *n && lt(h[l], h[m])) m = l; if (r < *n && lt(h[r], h[m])) m = r; if (m == i) break; int t = h[i]; h[i] = h[m]; h[m] = t; i = m; }
@@ -1132,6 +1290,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--nosplit")) SPLITON = 0;
         else if (!strcmp(argv[i], "--sel") && i + 1 < argc) SELON = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--goal") && i + 1 < argc) GOALPICKS = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--heur") && i + 1 < argc) { const char *h = argv[++i];
+            if (!strcmp(h, "e")) h = "(1.ConjectureRelativeSymbolWeight(SimulateSOS,0.5,100,100,100,100,1.5,1.5,1),4.ConjectureRelativeSymbolWeight(ConstPrio,0.1,100,100,100,100,1.5,1.5,1.5),1.FIFOWeight(PreferProcessed),1.ConjectureRelativeSymbolWeight(PreferNonGoals,0.5,100,100,100,100,1.5,1.5,1),4.Refinedweight(SimulateSOS,3,2,2,1.5,2))";
+            if (!eq_parse(h)) { fprintf(stderr, "bad --heur\n"); return 2; } }
         else if (!strcmp(argv[i], "--kbow")) KBOW = 1;
         else if (!strcmp(argv[i], "--novarsup")) VARSUP = 0;
         else if (!strcmp(argv[i], "--noirr")) IRRON = 0;
@@ -1173,9 +1334,17 @@ int main(int argc, char **argv) {
         if (HALT || ((GIVEN & 15) == 0 && now_s() - t0 > limit)) { timeout = 1; break; }
         if (MODEL_DIRTY) { sat_update(); if (REFUTED >= 0) break; }
         if (KEPT > MAXKEPT || GIVEN >= MAXGIVEN) { timeout = 1; break; }
+        int g;
+        if (NEQ) {   /* the parts of the definition in turn, each its ratio times */
+            int tot = 0; for (int k = 0; k < NEQ; k++) tot += EQS[k].ratio;
+            long ph = pick++ % tot; int k = 0; while (ph >= EQS[k].ratio) { ph -= EQS[k].ratio; k++; }
+            EQK = k; g = hpop(EH[k], &NEH[k], lesse);
+            if (g < 0) g = hpop(HA, &NHA, lessa);
+        } else {
         long ph = pick++ % (RATIO + GOALPICKS + 1);   /* GOALPICKS from the goal-first queue, RATIO by weight, one by age */
-        int g = ph < GOALPICKS ? hpop(HG, &NHG, lessg) : ph == RATIO + GOALPICKS ? hpop(HA, &NHA, lessa) : hpop(HW, &NHW, lessw);
+        g = ph < GOALPICKS ? hpop(HG, &NHG, lessg) : ph == RATIO + GOALPICKS ? hpop(HA, &NHA, lessa) : hpop(HW, &NHW, lessw);
         if (g < 0) g = hpop(HW, &NHW, lessw);
+        }
         if (g < 0) break;   /* saturated, but with pruning that may lose completeness: no answer */
         if (C[g].st != 1) continue;
         if (!enabled(g)) { C[g].st = 5; GROW(FROZ, NFROZ, CFROZ); FROZ[NFROZ++] = g; continue; }
