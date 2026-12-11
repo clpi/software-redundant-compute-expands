@@ -125,6 +125,18 @@ CASES = [
     ("definition twice", [
         step("d1", [lit(True, ["q", V(0)])], rule="define", name="sp1"),
         step("d2", [lit(True, ["p", V(0)])], rule="define", name="sp1")], False),
+    ("lemma with its proof", [step("L", [lit(True, ["q", A])], rule="lemma", proof=[inp("c1"), inp("c2"),
+        step("r", [lit(True, ["q", A])], rule="res", **{"from": ["c1", 0, "c2", 0]})]), inp("c8"),
+        step("e", [], rule="res", **{"from": ["L", 0, "c8", 0]})], True),
+    ("lemma whose proof proves another clause", [step("L", [lit(True, ["q", B])], rule="lemma", proof=[inp("c1"), inp("c2"),
+        step("r", [lit(True, ["q", A])], rule="res", **{"from": ["c1", 0, "c2", 0]})])], False),
+    ("lemma with no proof", [step("L", [lit(True, ["q", A])], rule="lemma", proof=[])], False),
+    ("lemma inside a lemma", [step("L2", [lit(True, ["q", A])], rule="lemma", proof=[step("L", [lit(True, ["q", A])], rule="lemma", proof=[inp("c1"), inp("c2"),
+        step("r", [lit(True, ["q", A])], rule="res", **{"from": ["c1", 0, "c2", 0]})])])], True),
+    ("lemma proof citing an outside clause", [inp("c2"), step("L", [lit(True, ["q", A])], rule="lemma", proof=[
+        step("r", [lit(True, ["q", A])], rule="res", **{"from": ["c1", 0, "c2", 0]})])], False),
+    ("lemma proof using a clause not in the problem", [step("L", [lit(True, ["q", A])], rule="lemma", proof=[
+        step("c1", [lit(True, ["q", A])], input="zz")])], False),
     ("input not a variant", [step("c1", [lit(True, ["p", A])], input="c1")], False),
     ("chain", [inp("c1"), inp("c2"), inp("c8"),
                step("k", [], rule="chain", **{"from": ["c1", "c2", "c8"], "chain": [
