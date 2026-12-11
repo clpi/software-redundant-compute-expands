@@ -15,10 +15,11 @@ import sys
 
 def load(path):
     t = {}
-    for line in open(path):
-        p = line.split()
-        if len(p) >= 4 and p[1] == "Unsatisfiable" and "CHECKED" in line:
-            t[p[0]] = float(p[2])
+    with open(path) as fh:
+        for line in fh:
+            p = line.split()
+            if len(p) >= 4 and p[1] == "Unsatisfiable" and "CHECKED" in line:
+                t[p[0]] = float(p[2])
     return t
 
 

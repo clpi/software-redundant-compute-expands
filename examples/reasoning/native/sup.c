@@ -72,7 +72,7 @@ static int mkvar(int v) { return mk(-v - 1, 0, NULL); }
 #define MB 2
 static int BT[NBANK][MAXV], BB[NBANK][MAXV];
 static int TRB[1 << 18], TRV[1 << 18]; static int NTR;
-static unsigned IST = 1;   /* bumped whenever bindings or the renaming session change: inst's per-term cache is valid only within one */
+static unsigned long long IST = 1;   /* bumped whenever bindings or the renaming session change: inst's per-term cache is valid only within one */
 static void bind(int b, int v, int t, int tb) { IST++; BT[b][v] = t; BB[b][v] = tb; TRB[NTR] = b; TRV[NTR] = v; if (++NTR >= (1 << 18)) die("trail overflow"); }
 static void undo_to(int m) { if (NTR > m) IST++; while (NTR > m) { NTR--; BT[TRB[NTR]][TRV[NTR]] = -1; } }
 static inline void deref(int *t, int *b) { while (ISVAR(*t)) { int u = BT[*b][VNO(*t)]; if (u < 0) return; *b = BB[*b][VNO(*t)]; *t = u; } }
@@ -107,11 +107,11 @@ static int RMAP[NBANK][MAXV], RMB[MAXV * NBANK], RMV[MAXV * NBANK], RMN, RMOVER;
 static void inst_reset(void) { for (int i = 0; i < RMN; i++) RMAP[RMB[i]][RMV[i]] = -1; RMN = 0; RMOVER = 0; IST++; }
 /* inst's cache: a shared subterm (in one bank) met twice is instantiated once, so the work is the size of
    the term as a graph, not as a tree (a superposition of a long axiom into itself makes trees exponential) */
-static int *IMR; static unsigned *IMS; static long IMC;
+static int *IMR; static unsigned long long *IMS; static long IMC;   /* 64-bit stamps: no wrap */
 static int inst_memo_get(int t, int b) { long k = (long)t * NBANK + b; return k < IMC && IMS[k] == IST ? IMR[k] : -1; }
 static void inst_memo_put(int t, int b, int r) {
     long k = (long)t * NBANK + b;
-    if (k >= IMC) { long nc = IMC ? IMC : 1 << 16; while (nc <= k) nc *= 2; IMR = xrealloc(IMR, nc * sizeof(int)); IMS = xrealloc(IMS, nc * sizeof(unsigned)); memset(IMS + IMC, 0, (nc - IMC) * sizeof(unsigned)); IMC = nc; }
+    if (k >= IMC) { long nc = IMC ? IMC : 1 << 16; while (nc <= k) nc *= 2; IMR = xrealloc(IMR, nc * sizeof(int)); IMS = xrealloc(IMS, nc * sizeof(*IMS)); memset(IMS + IMC, 0, (nc - IMC) * sizeof(*IMS)); IMC = nc; }
     IMS[k] = IST; IMR[k] = r;
 }
 static int inst(int t, int b) {
@@ -488,7 +488,7 @@ static int dt_insert_path(int nd, int t) {
 }
 static int DTROOT = -1;
 static int *DTBIG; static long NDTBIG, CDTBIG;   /* clauses whose filed literal is too long for the tree: always tried */
-static int lit_spec(int t) { return T[t].gr ? T[t].w : T[t].w; }
+static int lit_spec(int t) { return T[t].w; }   /* the heaviest literal is filed: fewest clauses share its path */
 static void fsub_add(int c) {
     if (C[c].n == 0) return;
     if (DTROOT < 0) DTROOT = dt_new();
@@ -935,10 +935,10 @@ static void load_lemmas(const char *path) {
 static int BACKON = 1; static long BSUB, BDEM;
 /* backward simplification: the new active clause g removes active clauses it subsumes, and, when it is a
    unit equation, rewrites active clauses it applies to (the rewritten clause goes back to passive) */
-static unsigned *BVIS; static long CBVIS; static unsigned BVSTAMP;
+static unsigned long long *BVIS; static long CBVIS; static unsigned long long BVSTAMP;   /* 64-bit: no wrap */
 static int by_rule(int t, int g) {   /* some subterm of t rewrites by unit equation g (as add_demod files it) */
     if (ISVAR(t)) return 0;
-    if (t >= CBVIS) { long nc = CBVIS ? CBVIS : 1 << 16; while (nc <= t) nc *= 2; BVIS = xrealloc(BVIS, nc * sizeof(unsigned)); memset(BVIS + CBVIS, 0, (nc - CBVIS) * sizeof(unsigned)); CBVIS = nc; }
+    if (t >= CBVIS) { long nc = CBVIS ? CBVIS : 1 << 16; while (nc <= t) nc *= 2; BVIS = xrealloc(BVIS, nc * sizeof(*BVIS)); memset(BVIS + CBVIS, 0, (nc - CBVIS) * sizeof(*BVIS)); CBVIS = nc; }
     if (BVIS[t] == BVSTAMP) return 0; BVIS[t] = BVSTAMP;
     for (int i = 0; i < T[t].n; i++) if (by_rule(ARG(t, i), g)) return 1;
     int e = AT(g, 0), o = kbo(ARG(e, 0), ARG(e, 1));
