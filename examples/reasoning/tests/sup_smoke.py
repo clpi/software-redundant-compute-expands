@@ -157,7 +157,7 @@ def main():
     good = "Unsatisfiable" in out
     if good:
         c = subprocess.run([sys.executable, os.path.join(REASON, "check_gen.py"), p, pf, "--root", tmp], capture_output=True, text=True, timeout=120)
-        good = "CHECKED" in c.stdout and '"lemma"' in open(pf).read()   # the second strategy used what the first proved
+        good = "CHECKED" in c.stdout and os.path.exists(pf) and '"lemma"' in open(pf).read()   # the second strategy used what the first proved
     report("schedule_carry_checks", good, out.strip().splitlines()[-1] if out.strip() else "")
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")

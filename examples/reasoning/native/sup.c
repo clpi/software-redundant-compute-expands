@@ -1115,14 +1115,42 @@ static void load_lemmas(const char *path) {
 }
 
 static signed char *PLAIN; static long CPLAIN;   /* per clause: 1 derived by plain inferences from problem clauses, 0 not, -1 unknown */
+static int *PLSTK; static long CPLSTK;   /* explicit stack: derivations can be far deeper than the C stack */
+static void plain_room(int c) {
+    if (c < CPLAIN) return;
+    long nc = CPLAIN ? CPLAIN : 1 << 16; while (nc <= c) nc *= 2;
+    PLAIN = xrealloc(PLAIN, nc); memset(PLAIN + CPLAIN, -1, nc - CPLAIN); CPLAIN = nc;
+}
+static int plain_base(int c) {   /* 1 or 0 when the rule decides it, -1 when the parents do */
+    int r = C[c].rule;
+    return r == R_INPUT ? 1 : (r == R_LEMMA || r == R_DEFINE || r == R_COMP || r == R_SPLITDEF) ? 0 : -1;
+}
 static int plain_deriv(int c) {
     if (c < 0) return 1;
-    if (c >= CPLAIN) { long nc = CPLAIN ? CPLAIN : 1 << 16; while (nc <= c) nc *= 2; PLAIN = xrealloc(PLAIN, nc); memset(PLAIN + CPLAIN, -1, nc - CPLAIN); CPLAIN = nc; }
+    plain_room(c);
     if (PLAIN[c] >= 0) return PLAIN[c];
-    int r = C[c].rule;
-    int v = r == R_INPUT ? 1 : (r == R_LEMMA || r == R_DEFINE || r == R_COMP || r == R_SPLITDEF) ? 0 : -1;
-    if (v < 0) { PLAIN[c] = 0; v = plain_deriv(C[c].p1) && plain_deriv(C[c].p2); }   /* 0 while computing: no cycles */
-    PLAIN[c] = (signed char)v; return v;
+    long sp = 0;
+    if (CPLSTK < 1) { CPLSTK = 1024; PLSTK = xrealloc(PLSTK, CPLSTK * sizeof(int)); }
+    PLSTK[sp++] = c;
+    while (sp) {
+        int x = PLSTK[sp - 1];
+        if (PLAIN[x] >= 0) { sp--; continue; }
+        int v = plain_base(x);
+        if (v >= 0) { PLAIN[x] = (signed char)v; sp--; continue; }
+        int ps[2] = { C[x].p1, C[x].p2 }, wait = 0;
+        for (int i = 0; i < 2; i++) {
+            int q = ps[i]; if (q < 0) continue;
+            plain_room(q);
+            if (PLAIN[q] < 0) {   /* parents are older than their child: no cycles */
+                if (sp == CPLSTK) { CPLSTK *= 2; PLSTK = xrealloc(PLSTK, CPLSTK * sizeof(int)); }
+                PLSTK[sp++] = q; wait = 1;
+            }
+        }
+        if (wait) continue;
+        PLAIN[x] = (signed char)((ps[0] < 0 || PLAIN[ps[0]] == 1) && (ps[1] < 0 || PLAIN[ps[1]] == 1));
+        sp--;
+    }
+    return PLAIN[c];
 }
 static int BACKON = 1; static long BSUB, BDEM;
 /* backward simplification: the new active clause g removes active clauses it subsumes, and, when it is a
