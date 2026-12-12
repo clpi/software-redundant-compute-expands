@@ -294,8 +294,28 @@ picked 77 different ones, and 77 problems E solves were solved by none of sup's 
 On test5 the three together solve 238, one more than E and Vampire together; sup is still behind each of
 them alone (frozen hashes and logs in `reasoning/receipts-sup-v16`).
 
+Wider search family (union v16). 23 more of E's configurations and lazy variants (`--lazy`: a new clause
+waits unsimplified and is rewritten, reduced and checked for subsumption when picked, as in E's DISCOUNT
+loop) ran on the development problems, every proof checked and none rejected; all 49 strategies together
+solve 412 of the 600 (397 before). The schedule is rebuilt from them with short slices (0.05 s up):
+385 of 600 measured, and fitted on one half, 375 on the other halves against 366 for the earlier schedule.
+The discrimination trees are now perfect (a repeated variable must stand for one subterm), which keeps
+the search the same and makes it about 15% faster on LCL019-1.
+
+Two ideas were measured and not switched on. `learn/sup_choose.py` picks strategies per problem from
+its nearest development problems (`sup --features`); fitted on one half it solved 376 on the other halves,
+against 375 for the plain schedule, which is no real gain. `SUP_CARRY=1` makes each strategy in the
+schedule hand its small derived clauses, with their proofs, to the next as checked lemmas: 14 against 11
+on the 77 problems only E solved, but 371 against 385 on all 600, so it stays off by default.
+
+| sealed set | sup schedule | E 3.5.12 --auto | Vampire casc | all three | sup, neither other |
+|---|---|---|---|---|---|
+| `bench/test6.txt`, 300 (seed 20261216), the 49-strategy schedule | 183 | 203 | 215 | 227 | 1 (NUM049-1) |
+
+Hashes and logs in `reasoning/receipts-sup-v17`. sup is still behind E (by 20) and Vampire (by 32).
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`, `bench/test5.txt`).
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`, `bench/test5.txt`, `bench/test6.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)

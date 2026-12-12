@@ -16,10 +16,18 @@ else slices=($'0.5\t' $'0.2\t--nosel' $'0.15\t--nosplit' $'0.15\t--ratio 1'); fi
 last=""; t0=$(date +%s.%N)
 # the reported seconds are the whole schedule's, not the last strategy's
 fix() { el=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.4f", b - a }'); sed "s/^% secs [0-9.]*/% secs $el/"; }
+# SUP_CARRY=1: what one strategy proved carries to the next. Each slice writes its small derived clauses
+# (unit clauses up to weight SUP_CARRY_W, each with its proof) and later slices start from them as lemmas;
+# check_gen.py checks every lemma's proof again, so a carried clause can save search but not pass a wrong proof.
+CARRY=${SUP_CARRY:-0}; CW=${SUP_CARRY_W:-20}
+if [ "$CARRY" = 1 ]; then CT=$(mktemp -d); LIB=$CT/lib; : > "$LIB"; trap 'rm -rf "$CT"' EXIT; fi
 for slice in "${slices[@]}"; do
   f=${slice%%$'\t'*}; opt=${slice#*$'\t'}; [ "$opt" = "$slice" ] && opt=""
   t=$(awk -v l="$L" -v f="$f" 'BEGIN { printf "%.2f", l * f }')
-  out=$("$SUP" "${args[@]}" --limit "$t" $opt)
+  carry=()
+  if [ "$CARRY" = 1 ]; then carry=(--harvest "$CT/h" --hw "$CW"); [ -s "$LIB" ] && carry+=(--lib "$LIB"); fi
+  out=$("$SUP" "${args[@]}" --limit "$t" $opt "${carry[@]}")
+  if [ "$CARRY" = 1 ] && [ -s "$CT/h" ]; then sort -u "$LIB" "$CT/h" | head -n "${SUP_CARRY_N:-400}" > "$CT/l2"; mv "$CT/l2" "$LIB"; fi
   last=$out
   if echo "$out" | grep -q "SZS status Unsatisfiable"; then echo "$out" | fix; echo "% strategy ${opt:-default}"; exit 0; fi
 done

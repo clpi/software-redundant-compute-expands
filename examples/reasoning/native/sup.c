@@ -165,9 +165,10 @@ static void vbal(int t, int d) {
     int *vv, n; vvec(t, &vv, &n);
     for (int k = 0; k < n; k++) { int v = vv[2 * k]; if (v < MAXV) { if (VC[v] == 0 && NVT < 4096) VT[NVT++] = v; VC[v] += d * vv[2 * k + 1]; } }
 }
+static int PRECF;   /* --prec f: by fewer occurrences only (E's invfreq), arity not first */
 static int prec_gt(int f, int g) {   /* equality least; then by arity, then by fewer occurrences, then by index */
     if (f == EQ) return 0; if (g == EQ) return 1;
-    if (SY[f].arity != SY[g].arity) return SY[f].arity > SY[g].arity;
+    if (!PRECF && SY[f].arity != SY[g].arity) return SY[f].arity > SY[g].arity;
     if (SY[f].freq != SY[g].freq) return SY[f].freq < SY[g].freq;
     return f > g;
 }
@@ -191,7 +192,7 @@ typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew;
 static clause *C; static int NC, CC;
 static char *LS; static int *LA; static char *LE; static long NL, CL;   /* sign, atom, eligible */
 static int *PATHS; static long NPATH, CPATH;
-static int SELON = 1, RATIO = 4, GOALPICKS = 1, KBOW = 0;
+static int SELON = 1, RATIO = 4, GOALPICKS = 1, KBOW = 0, FEATURES = 0;
 static char **LEMPROOF; static int NLEM, CLEM;   /* lemma proofs, as text */
 static long MAXGIVEN = 1L << 62;
 static long AGE, GIVEN, GENERATED, KEPT, SUBSUMED, REWRITES;
@@ -516,14 +517,19 @@ static int dt_child(int nd, int sy, int make) {
 }
 #define QMAX 8192
 static int QS[QMAX], QE[QMAX], QN, QOVER;   /* the query literal in preorder: symbol, and the index after its subterm */
+/* the tree is a perfect one: the k-th distinct variable of a filed term is written DT_STAR - k, and on retrieval
+   each such variable stands for one subterm of the query (terms are shared, so equal subterms are one id) */
+static int QT[QMAX];   /* the query subterm at each position */
+static int DSL[MAXV]; static int DVMAP[MAXV], DVSTAMP[MAXV], DVST, DVN;
+static void dv_reset(void) { DVST++; DVN = 0; }
 static void q_flat(int t) {
     if (QN >= QMAX) { QOVER = 1; return; }
-    int me = QN++; QS[me] = ISVAR(t) ? DT_STAR - 1 - VNO(t) : T[t].f;   /* a variable of d is a constant here */
+    int me = QN++; QT[me] = t; QS[me] = ISVAR(t) ? DT_STAR - 1 - VNO(t) : T[t].f;   /* a variable of d is a constant here */
     if (!ISVAR(t)) for (int i = 0; i < T[t].n && !QOVER; i++) q_flat(ARG(t, i));
     QE[me] = QN;
 }
 static int dt_insert_path(int nd, int t) {
-    if (ISVAR(t)) return dt_child(nd, DT_STAR, 1);
+    if (ISVAR(t)) { int v = VNO(t) % MAXV; if (DVSTAMP[v] != DVST) { DVSTAMP[v] = DVST; DVMAP[v] = DVN++; } return dt_child(nd, DT_STAR - DVMAP[v], 1); }
     nd = dt_child(nd, T[t].f, 1);
     for (int i = 0; i < T[t].n; i++) nd = dt_insert_path(nd, ARG(t, i));
     return nd;
@@ -538,7 +544,7 @@ static void fsub_add(int c) {
     int at = AT(c, bi);
     if (T[at].w > QMAX / 2) { GROW(DTBIG, NDTBIG, CDTBIG); DTBIG[NDTBIG++] = c; return; }
     int nd = dt_child(DTROOT, SG(c, bi) ? -2 : -3, 1);
-    nd = dt_insert_path(nd, at);
+    dv_reset(); nd = dt_insert_path(nd, at);
     dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
     x->cl[x->ncl++] = c;
 }
@@ -556,8 +562,14 @@ static void (*DT_LEAF)(int) = dt_try_leaf;
 static void dt_gen(int nd, int qi) {   /* filed literals that generalize the query from position qi on */
     if (FS_HIT) return;
     if (qi == QN) { if (DT[nd].ncl) DT_LEAF(nd); return; }
-    int st = dt_child(nd, DT_STAR, 0); if (st >= 0) dt_gen(st, QE[qi]);
-    if (QS[qi] >= 0) { int k = dt_child(nd, QS[qi], 0); if (k >= 0) dt_gen(k, qi + 1); }
+    for (int i = 0; i < DT[nd].n && !FS_HIT; i++) {
+        int sy = DT[nd].sym[i], kid = DT[nd].kid[i];
+        if (sy <= DT_STAR) {   /* a variable of the filed term: the same subterm wherever it occurs */
+            int k = DT_STAR - sy;
+            if (DSL[k] < 0) { DSL[k] = QT[qi]; dt_gen(kid, QE[qi]); DSL[k] = -1; }
+            else if (DSL[k] == QT[qi]) dt_gen(kid, QE[qi]);
+        } else if (sy == QS[qi] && QS[qi] >= 0) dt_gen(kid, qi + 1);
+    }
 }
 /* the same retrieval walking the query term itself (no flattening): GS holds the subterms still to match */
 static int GS[QMAX], GSN, GOVER;
@@ -565,8 +577,10 @@ static int (*GLEAF)(int);
 static int dt_gen_t(int nd) {
     if (GSN == 0) return DT[nd].ncl ? GLEAF(nd) : 0;
     int t = GS[--GSN], r = 0;
-    int st = dt_child(nd, DT_STAR, 0);
-    if (st >= 0) r = dt_gen_t(st);
+    for (int i = 0; i < DT[nd].n && !r; i++) {
+        int sy = DT[nd].sym[i]; if (sy > DT_STAR) continue; int k = DT_STAR - sy, kid = DT[nd].kid[i];
+        if (DSL[k] < 0) { DSL[k] = t; r = dt_gen_t(kid); DSL[k] = -1; } else if (DSL[k] == t) r = dt_gen_t(kid);
+    }
     if (!r && !ISVAR(t)) {
         int k = dt_child(nd, T[t].f, 0);
         if (k >= 0) {
@@ -583,7 +597,7 @@ static int *DMBIG; static long NDMBIG, CDMBIG;   /* rules whose left side is too
 static void dm_add(int code) {
     if (DMROOT < 0) DMROOT = dt_new();
     if (T[ARG(AT(code / 2, 0), code % 2)].w > QMAX / 2) { GROW(DMBIG, NDMBIG, CDMBIG); DMBIG[NDMBIG++] = code; return; }
-    int nd = dt_insert_path(DMROOT, ARG(AT(code / 2, 0), code % 2));
+    dv_reset(); int nd = dt_insert_path(DMROOT, ARG(AT(code / 2, 0), code % 2));
     dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
     x->cl[x->ncl++] = code;
 }
@@ -629,7 +643,7 @@ static void udt_add(int u) {
     int a = AT(u, 0), root = dt_child(UDTROOT, SG(u, 0) ? -2 : -3, 1);
     if (T[a].w > QMAX / 2) { for (int d = 0; d < (ISEQ(a) ? 2 : 1); d++) { GROW(UDTBIG, NUDTBIG, CUDTBIG); UDTBIG[NUDTBIG++] = u * 2 + d; } return; }
     for (int d = 0; d < (ISEQ(a) ? 2 : 1); d++) {
-        int nd;
+        int nd; dv_reset();
         if (!ISEQ(a)) nd = dt_insert_path(root, a);
         else { nd = dt_child(root, EQ, 1); nd = dt_insert_path(nd, ARG(a, d)); nd = dt_insert_path(nd, ARG(a, 1 - d)); }
         dtnode *x = &DT[nd]; if (x->ncl == x->ccl) { x->ccl = x->ccl ? x->ccl * 2 : 4; x->cl = xrealloc(x->cl, x->ccl * sizeof(int)); }
@@ -667,7 +681,7 @@ static int fsub_lookup(int d) {
             QN = 0; QOVER = T[at].w >= QMAX;   /* the tree size is known: no flattening of a literal too long to walk */
             if (QOVER) {}
             else if (o == 0) q_flat(at);
-            else { QS[QN] = T[at].f; int me = QN++; q_flat(ARG(at, 1)); q_flat(ARG(at, 0)); QE[me] = QN; }
+            else { QS[QN] = T[at].f; QT[QN] = at; int me = QN++; q_flat(ARG(at, 1)); q_flat(ARG(at, 0)); QE[me] = QN; }
             if (QOVER) {   /* too long to walk: try every active clause */
                 for (long k = 0; k < NACT && !FS_HIT; k++) { int a = ACT[k]; if (C[a].st == 2 && subsumes(a, d)) FS_HIT = 1; }
                 break;
@@ -803,8 +817,18 @@ static int *PEND; static long NPEND, CPEND;
 static void keep(int c) { if (c >= 0) { GROW(PEND, NPEND, CPEND); PEND[NPEND++] = c; } if ((++HALTCHK & 1023) == 0) halt_check(); }
 static void halt_check(void) { if (now_s() > DEADLINE) HALT = 1; }   /* simplified later, with no bindings live */
 static int all_labels(int c); static void add_pcl(int c);
+static int LAZY;   /* --lazy: a new clause waits in the passive set unsimplified (only tautologies go); it is
+                     rewritten, reduced and checked for subsumption when picked, as E's DISCOUNT loop does */
+static int is_taut(int c) {
+    for (int i = 0; i < C[c].n; i++) {
+        int at = AT(c, i); if (SG(c, i) && ISEQ(at) && ARG(at, 0) == ARG(at, 1)) return 1;
+        for (int j = i + 1; j < C[c].n; j++) if (AT(c, j) == at && SG(c, j) != SG(c, i)) return 1;
+    }
+    return 0;
+}
 static void keep_now(int c) {
     if (c < 0 || REFUTED >= 0) return;
+    if (LAZY && C[c].n > 0 && !all_labels(c)) { if (is_taut(c)) return; C[c].st = 1; KEPT++; push_passive(c); return; }
     int s = simplify(c); if (s < 0) return;
     if (C[s].n == 0) { REFUTED = s; return; }
     if (all_labels(s)) { C[s].st = 6; add_pcl(s); return; }
@@ -1090,6 +1114,44 @@ static void load_lemmas(const char *path) {
     free(b);
 }
 
+static signed char *PLAIN; static long CPLAIN;   /* per clause: 1 derived by plain inferences from problem clauses, 0 not, -1 unknown */
+static int *PLSTK; static long CPLSTK;   /* explicit stack: derivations can be far deeper than the C stack */
+static void plain_room(int c) {
+    if (c < CPLAIN) return;
+    long nc = CPLAIN ? CPLAIN : 1 << 16; while (nc <= c) nc *= 2;
+    PLAIN = xrealloc(PLAIN, nc); memset(PLAIN + CPLAIN, -1, nc - CPLAIN); CPLAIN = nc;
+}
+static int plain_base(int c) {   /* 1 or 0 when the rule decides it, -1 when the parents do */
+    int r = C[c].rule;
+    return r == R_INPUT ? 1 : (r == R_LEMMA || r == R_DEFINE || r == R_COMP || r == R_SPLITDEF) ? 0 : -1;
+}
+static int plain_deriv(int c) {
+    if (c < 0) return 1;
+    plain_room(c);
+    if (PLAIN[c] >= 0) return PLAIN[c];
+    long sp = 0;
+    if (CPLSTK < 1) { CPLSTK = 1024; PLSTK = xrealloc(PLSTK, CPLSTK * sizeof(int)); }
+    PLSTK[sp++] = c;
+    while (sp) {
+        int x = PLSTK[sp - 1];
+        if (PLAIN[x] >= 0) { sp--; continue; }
+        int v = plain_base(x);
+        if (v >= 0) { PLAIN[x] = (signed char)v; sp--; continue; }
+        int ps[2] = { C[x].p1, C[x].p2 }, wait = 0;
+        for (int i = 0; i < 2; i++) {
+            int q = ps[i]; if (q < 0) continue;
+            plain_room(q);
+            if (PLAIN[q] < 0) {   /* parents are older than their child: no cycles */
+                if (sp == CPLSTK) { CPLSTK *= 2; PLSTK = xrealloc(PLSTK, CPLSTK * sizeof(int)); }
+                PLSTK[sp++] = q; wait = 1;
+            }
+        }
+        if (wait) continue;
+        PLAIN[x] = (signed char)((ps[0] < 0 || PLAIN[ps[0]] == 1) && (ps[1] < 0 || PLAIN[ps[1]] == 1));
+        sp--;
+    }
+    return PLAIN[c];
+}
 static int BACKON = 1; static long BSUB, BDEM;
 /* backward simplification: the new active clause g removes active clauses it subsumes, and, when it is a
    unit equation, rewrites active clauses it applies to (the rewritten clause goes back to passive) */
@@ -1284,6 +1346,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--noside")) SIDEON = 0;   /* also superpose into the smaller side (unrestricted paramodulation: redundant, sometimes a shorter way) */
         else if (!strcmp(argv[i], "--maxkept") && i + 1 < argc) MAXKEPT = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--maxgiven") && i + 1 < argc) MAXGIVEN = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--features")) FEATURES = 1;
+        else if (!strcmp(argv[i], "--lazy")) LAZY = 1;
+        else if (!strcmp(argv[i], "--prec") && i + 1 < argc) PRECF = !strcmp(argv[++i], "f");
         else if (!strcmp(argv[i], "--lib") && i + 1 < argc) LIBPATH = argv[++i];
         else if (!strcmp(argv[i], "--axioms-only")) AXONLY = 1;
         else if (!strcmp(argv[i], "--noback")) BACKON = 0;
@@ -1304,6 +1369,7 @@ int main(int argc, char **argv) {
     char rootbuf[4096];
     if (!root) { snprintf(rootbuf, sizeof rootbuf, "%s", prob); for (int k = 0; k < 3; k++) { char *s = strrchr(rootbuf, '/'); if (s) *s = 0; else { strcpy(rootbuf, "."); break; } } root = rootbuf; }
     for (int b = 0; b < NBANK; b++) for (int v = 0; v < MAXV; v++) { BT[b][v] = -1; RMAP[b][v] = -1; }
+    for (int k = 0; k < MAXV; k++) DSL[k] = -1;
     double t0 = now_s(); DEADLINE = t0 + limit;
     parse_file(prob, root, NULL, -1, 0);
     if (BAD) { printf("%% SZS status Inappropriate (%s)\n", WHY); return 0; }
@@ -1311,6 +1377,19 @@ int main(int argc, char **argv) {
     if (LIBPATH) load_lemmas(LIBPATH);
     for (long i = 0; i < nprob; i++) for (int k = 0; k < C[INPUTS[i]].n; k++) count_syms(AT(INPUTS[i], k));
     for (long i = 0; i < nprob; i++) if (C[INPUTS[i]].goal) for (int k = 0; k < C[INPUTS[i]].n; k++) mark_conj(AT(INPUTS[i], k));
+    if (FEATURES) {   /* the problem's shape, for choosing strategies: one line of numbers, then stop */
+        long ncl = nprob, units = 0, horn = 0, ground = 0, goals = 0, lits = 0, eqlits = 0, poseq = 0, maxlen = 0, maxw = 0, neglits = 0;
+        for (long i = 0; i < nprob; i++) {
+            int c = INPUTS[i], n = C[c].n, pos = 0, gr = 1; units += n == 1; goals += C[c].goal; lits += n; if (n > maxlen) maxlen = n;
+            for (int k = 0; k < n; k++) { int a = AT(c, k); pos += SG(c, k); neglits += !SG(c, k); if (ISEQ(a)) { eqlits++; poseq += SG(c, k); } gr &= T[a].gr; if (T[a].w > maxw) maxw = T[a].w; }
+            horn += pos <= 1; ground += gr;
+        }
+        int nf = 0, np = 0, nc = 0, maxar = 0;
+        for (int f = 0; f < NSY; f++) { if (f == EQ || SY[f].nm >= 0 || !SY[f].freq) continue; if (SY[f].arity > maxar) maxar = SY[f].arity; if (SY[f].arity == 0) nc++; else nf++; }
+        { int seen[1 << 12] = {0}; for (long i = 0; i < nprob; i++) for (int k = 0; k < C[INPUTS[i]].n; k++) { int a = AT(INPUTS[i], k); if (!ISEQ(a) && T[a].f < (1 << 12) && !seen[T[a].f]) { seen[T[a].f] = 1; np++; } } }
+        printf("%% features %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %d %d %d %d\n", ncl, units, horn, ground, goals, lits, eqlits, poseq, neglits, maxlen, maxw, nf, np, nc, maxar);
+        return 0;
+    }
     for (int t = 0; t < NT; t++) {   /* conjecture symbols are known now: the input terms' queue weights again (arguments have smaller ids) */
         if (ISVAR(t)) continue; int ew = SY[T[t].f].conj ? 2 : 3; for (int i = 0; i < T[t].n; i++) ew = satadd(ew, T[ARG(t, i)].ew); T[t].ew = ew;
     }
@@ -1370,12 +1449,13 @@ int main(int argc, char **argv) {
         }
     }
     double secs = now_s() - t0;
-    if (HARVEST) {   /* theory lemmas: every active clause with at most HLITS literals and weight at most HW_, with its proof */
+    if (HARVEST) {   /* theory lemmas: every active clause with at most HLITS literals and weight at most HW_, with its proof
+                        (only clauses derived without lemmas or case splits, so a lemma's proof never nests) */
         FILE *h = fopen(HARVEST, "w"); long nh = 0;
         if (h) {
             for (long i = 0; i < NACT; i++) {
                 int a = ACT[i]; if (C[a].st != 2 || C[a].rule == R_INPUT || C[a].rule == R_LEMMA) continue;
-                if (C[a].n > HLITS || C[a].w > HWMAX) continue;
+                if (C[a].n > HLITS || C[a].w > HWMAX || !plain_deriv(a)) continue;
                 { int lab = 0; for (int q = 0; q < C[a].n; q++) lab |= ISLAB(a, q); if (lab) continue; }   /* conditional clauses are no lemmas */
                 put_lits(h, a); fputc('\t', h); PROOF_NL = 0; write_proof_f(h, a); PROOF_NL = 1; fputc('\n', h); nh++;
             }
