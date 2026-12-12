@@ -314,8 +314,42 @@ on the 77 problems only E solved, but 371 against 385 on all 600, so it stays of
 
 Hashes and logs in `reasoning/receipts-sup-v17`. sup is still behind E (by 20) and Vampire (by 32).
 
+### Goal-directed definitions (union v17)
+
+On the two spent sealed sets Vampire solved 69 problems sup missed. Replaying Vampire's own winning
+strategy on those with one option changed at a time: turning off its goal transformation (`tgt`,
+from Twee) cut 28 solved to 14, while KBO in place of LPO cut it only to 25. So sup now has it:
+`--tgt` gives every compound ground subterm of a negated conjecture a fresh constant `sF` with the
+definition `sF = t`, and folds the conjecture bottom up, one superposition by a definition per
+subterm. Under KBO each definition orients `t -> sF`, so completion works on the goal's own terms.
+The checker has one new rule, `fundef`: a new function symbol over distinct variables, defined by a
+term without it, which is a conservative extension (`tests/gen_rule.py` has its accepted and rejected
+cases). On the 600 development problems `--tgt` with E's default heuristic solves 327, and the 22
+`--tgt` strategies together solve 21 problems none of the 49 earlier strategies did (433 in all, 0
+rejected). The schedule is rebuilt from 71 strategies: 408 of 600 measured end to end (385 before).
+
+A harness bug turned up on the way: the bench runners passed `--heur '(...)'` with its quotes, and the
+parser read the quote as an unknown first queue with ratio 0, so every earlier development run of an E
+heuristic measured the definition without its first queue. Sealed runs went through `supsched`, which
+never quoted, so their numbers stand. The schedule now names those measured definitions exactly, and
+`--heur` refuses anything not starting with `(`.
+
+Learned clause choice (ENIGMA style: hashed clause features, logistic regression on which picked
+clauses ended in 893 of sup's own checked proofs) was measured fitted on one half and tested on the
+other: 134 and 155 against 149 and 156 for the same heuristic without the learned queue. Not adopted.
+
+| sealed set | sup schedule | E 3.5.12 --auto | Vampire casc | all three | sup, neither other |
+|---|---|---|---|---|---|
+| `bench/test7.txt`, 300 (seed 20261217), goal transformation, 71-strategy schedule | 214 | 224 | 237 | 251 | 2 (LAT393-2, REL021-2) |
+
+The first sup pass on test7 lost its proof files (the scratch runner had no output directory) and was
+rerun with the same frozen binary and schedule: both passes claimed the same 214, and all 214 proofs
+of the rerun checked. One problem (SWV424-1.050) overran the outer wall-clock limit and counts as
+unsolved. The gap is now 10 to E (20 on test6) and 23 to Vampire (32). Hashes and logs in
+`reasoning/receipts-sup-v18`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`, `bench/test5.txt`, `bench/test6.txt`).
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`, `bench/test5.txt`, `bench/test6.txt`, `bench/test7.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
