@@ -125,6 +125,24 @@ CASES = [
     ("definition twice", [
         step("d1", [lit(True, ["q", V(0)])], rule="define", name="sp1"),
         step("d2", [lit(True, ["p", V(0)])], rule="define", name="sp1")], False),
+    ("function definition folding a goal term", [inp("c6"),
+        step("d", [lit(True, ["=", ["sf1"], ["f", A]])], rule="fundef", name="sf1"),
+        step("s", [lit(True, ["t", ["sf1"], ["f", A]])], rule="sup", path=[0], **{"from": ["d", 0, 1, "c6", 0]})], True),
+    ("function definition over its variables", [
+        step("d", [lit(True, ["=", ["g1", V(0), V(1)], ["f", V(1)]])], rule="fundef", name="g1")], True),
+    ("function definition reusing a problem symbol", [
+        step("d", [lit(True, ["=", ["b"], ["f", A]])], rule="fundef", name="b")], False),
+    ("function definition with a variable it does not bind", [
+        step("d", [lit(True, ["=", ["g1"], ["f", V(0)]])], rule="fundef", name="g1")], False),
+    ("function definition through itself", [
+        step("d", [lit(True, ["=", ["g1"], ["f", ["g1"]]])], rule="fundef", name="g1")], False),
+    ("function definition with a repeated variable", [
+        step("d", [lit(True, ["=", ["g1", V(0), V(0)], ["f", V(0)]])], rule="fundef", name="g1")], False),
+    ("function definition given twice", [
+        step("d", [lit(True, ["=", ["g1"], ["f", A]])], rule="fundef", name="g1"),
+        step("e", [lit(True, ["=", ["g1"], B])], rule="fundef", name="g1")], False),
+    ("function definition inside a lemma", [step("L", [lit(True, ["=", ["g1"], ["f", A]])], rule="lemma", proof=[
+        step("d", [lit(True, ["=", ["g1"], ["f", A]])], rule="fundef", name="g1")])], False),
     ("lemma with its proof", [step("L", [lit(True, ["q", A])], rule="lemma", proof=[inp("c1"), inp("c2"),
         step("r", [lit(True, ["q", A])], rule="res", **{"from": ["c1", 0, "c2", 0]})]), inp("c8"),
         step("e", [], rule="res", **{"from": ["L", 0, "c8", 0]})], True),

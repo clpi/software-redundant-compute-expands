@@ -187,7 +187,7 @@ static int kbo(int s, int t) {
 static int kbo_lex(int s, int t) { for (int i = 0; i < T[s].n; i++) { int r = kbo(ARG(s, i), ARG(t, i)); if (r != KEQ) return r; } return KEQ; }
 
 /* ---------------- clauses */
-enum { R_INPUT, R_RES, R_SUP, R_EQRES, R_FACT, R_EQFACT, R_LEMMA, R_DEFINE, R_COMP, R_SPLITDEF };
+enum { R_INPUT, R_RES, R_SUP, R_EQRES, R_FACT, R_EQFACT, R_LEMMA, R_DEFINE, R_COMP, R_SPLITDEF, R_FUNDEF };
 typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew; long age; char st, rule, goal; uint64_t mask; } clause;   /* st: 0 record only, 1 passive, 2 active, 3 gone */
 static clause *C; static int NC, CC;
 static char *LS; static int *LA; static char *LE; static long NL, CL;   /* sign, atom, eligible */
@@ -772,7 +772,7 @@ static void eq_add(const char *name, int prio, int ratio, const double *v, int n
 #undef A
 }
 static int eq_parse(const char *d) {   /* returns the number of queues read */
-    NEQ = 0; const char *p = d; if (*p == '(') p++;
+    NEQ = 0; const char *p = d; if (*p != '(') return 0; p++;   /* E's form, (r.Name(prio,args),...): a stray quote in front is no silent other heuristic */
     while (*p && *p != ')') {
         int ratio = (int)strtol(p, (char **)&p, 10); if (*p == '.') p++;
         char name[64]; int k = 0; while (*p && *p != '(' && k < 63) name[k++] = *p++; name[k] = 0; if (*p != '(') break; p++;
@@ -1044,6 +1044,7 @@ static long write_proof_f(FILE *f, int root) {
         case R_LEMMA: fprintf(f, ",\"rule\":\"lemma\",\"proof\":%s", LEMPROOF[x->name]); break;
         case R_DEFINE: fputs(",\"rule\":\"define\",\"name\":", f); put_str(f, SY[NMSYM[x->name]].name); break;
         case R_COMP: fputs(",\"rule\":\"comp\",\"name\":", f); put_str(f, SY[NMSYM[x->name]].name); break;
+        case R_FUNDEF: fputs(",\"rule\":\"fundef\",\"name\":", f); put_str(f, SY[x->name].name); break;
         case R_SPLITDEF: {
             const int *dd = PATHS + x->pa0; int pn = dd[0], np = dd[1 + pn];
             fprintf(f, ",\"rule\":\"splitdef\",\"from\":[\"c%d\"],\"parts\":[", x->p1);
@@ -1123,7 +1124,7 @@ static void plain_room(int c) {
 }
 static int plain_base(int c) {   /* 1 or 0 when the rule decides it, -1 when the parents do */
     int r = C[c].rule;
-    return r == R_INPUT ? 1 : (r == R_LEMMA || r == R_DEFINE || r == R_COMP || r == R_SPLITDEF) ? 0 : -1;
+    return r == R_INPUT ? 1 : (r == R_LEMMA || r == R_DEFINE || r == R_COMP || r == R_SPLITDEF || r == R_FUNDEF) ? 0 : -1;
 }
 static int plain_deriv(int c) {
     if (c < 0) return 1;
@@ -1224,6 +1225,55 @@ static int new_name(int defc) {
     C[defc].name = v; return v;
 }
 static int name_atom(int v) { return mk(NMSYM[v], 0, NULL); }
+/* ---------------- Twee's goal transformation (Vampire's --tgt ground): each compound ground subterm t of a
+   negated conjecture gets a fresh constant c and the definition c = t, and the conjecture is folded bottom
+   up, one superposition by a definition per subterm, so it ends up over the new constants alone. Under KBO
+   each definition orients t -> c, which turns completion toward the goal's own terms. Defining a fresh
+   symbol is a conservative extension (check_gen.py's rule fundef). */
+static int TGT; static int *TGTDEF; static long CTGT;   /* per term: its definition clause, or -1 */
+static int TGTCUR;   /* the conjecture clause as folded so far */
+static int tgt_def(int t) {
+    if (t >= CTGT) { long nc = CTGT ? CTGT : 1 << 12; while (nc <= t) nc *= 2; TGTDEF = xrealloc(TGTDEF, nc * sizeof(int)); for (long i = CTGT; i < nc; i++) TGTDEF[i] = -1; CTGT = nc; }
+    if (TGTDEF[t] >= 0) return TGTDEF[t];
+    static int ctr; char buf[64]; do snprintf(buf, sizeof buf, "sF%d", ctr++); while (sym_exists(buf));
+    int f = sym_of(buf, 0); if (EQ < 0) EQ = sym_of("=", 2);
+    int a2[2] = { mk(f, 0, NULL), t }; char sg = 1; int at = mk(EQ, 2, a2);
+    int d = new_clause(1, &sg, &at, 0, R_FUNDEF, -1, -1, 0, 0, 0, 0, NULL, 0); C[d].name = f;
+    TGTDEF[t] = d; return d;
+}
+static int sub_at(int t, const int *p, int n) { for (int i = 0; i < n; i++) t = ARG(t, p[i]); return t; }
+static int put_at(int t, const int *p, int n, int x) {
+    if (!n) return x;
+    int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = ARG(t, i);
+    a[p[0]] = put_at(a[p[0]], p + 1, n - 1, x); return mk(T[t].f, T[t].n, a);
+}
+static void tgt_fold(int li, const int *p, int n, int d) {   /* one superposition: definition d, right to left, at p in literal li */
+    int c = TGTCUR, m = C[c].n; char *sg = xmalloc(m); int *at = xmalloc(m * sizeof(int));
+    for (int k = 0; k < m; k++) { sg[k] = SG(c, k); at[k] = AT(c, k); }
+    at[li] = put_at(at[li], p, n, ARG(AT(d, 0), 0));
+    TGTCUR = new_clause(m, sg, at, C[c].nv, R_SUP, d, c, 0, li, 1, 0, p, n);
+    free(sg); free(at);
+}
+static void tgt_walk(int li, int *p, int n) {
+    int t = sub_at(AT(TGTCUR, li), p, n);
+    if (ISVAR(t) || n >= 250) return;
+    for (int i = 0; i < T[t].n; i++) { p[n] = i; tgt_walk(li, p, n + 1); }
+    if (n == 0) return;   /* the atom itself stays */
+    t = sub_at(AT(TGTCUR, li), p, n);
+    if (T[t].n == 0 || !T[t].gr) return;
+    tgt_fold(li, p, n, tgt_def(t));
+}
+static void tgt_apply(void) {
+    long n0 = NINPUTS;
+    for (long i = 0; i < n0; i++) {
+        int c = INPUTS[i]; if (!C[c].goal) continue;
+        TGTCUR = c; int p[256];
+        for (int li = 0; li < C[c].n; li++) tgt_walk(li, p, 0);
+        INPUTS[i] = TGTCUR;
+    }
+    for (long t = 0; t < CTGT; t++) if (TGTDEF[t] >= 0) { GROW(INPUTS, NINPUTS, CINPUTS); INPUTS[NINPUTS++] = TGTDEF[t]; }
+}
+
 /* the name literal for a part (sg/at, n literals, nv variables): 2*v+1 for P, 2*v for ~P (the complement
    of a ground unit already named) */
 static int part_name(int n, const char *sg, const int *at, int nv) {
@@ -1348,6 +1398,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--maxgiven") && i + 1 < argc) MAXGIVEN = atol(argv[++i]);
         else if (!strcmp(argv[i], "--features")) FEATURES = 1;
         else if (!strcmp(argv[i], "--lazy")) LAZY = 1;
+        else if (!strcmp(argv[i], "--tgt")) TGT = 1;
         else if (!strcmp(argv[i], "--prec") && i + 1 < argc) PRECF = !strcmp(argv[++i], "f");
         else if (!strcmp(argv[i], "--lib") && i + 1 < argc) LIBPATH = argv[++i];
         else if (!strcmp(argv[i], "--axioms-only")) AXONLY = 1;
@@ -1373,6 +1424,7 @@ int main(int argc, char **argv) {
     double t0 = now_s(); DEADLINE = t0 + limit;
     parse_file(prob, root, NULL, -1, 0);
     if (BAD) { printf("%% SZS status Inappropriate (%s)\n", WHY); return 0; }
+    if (TGT) tgt_apply();
     long nprob = NINPUTS;
     if (LIBPATH) load_lemmas(LIBPATH);
     for (long i = 0; i < nprob; i++) for (int k = 0; k < C[INPUTS[i]].n; k++) count_syms(AT(INPUTS[i], k));
