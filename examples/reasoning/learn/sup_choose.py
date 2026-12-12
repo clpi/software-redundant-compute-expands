@@ -23,6 +23,7 @@ from sup_schedule import load, build  # noqa: E402
 
 K = 80
 FIRST = 0.25
+SLICES = (0.05, 0.1, 0.25, 0.5, 1.0, 2.0)   # short slices: many problems fall to some strategy within a fraction of a second
 
 
 def vec(nums):
@@ -43,7 +44,7 @@ def fit(out, feats, budget, specs):
     cols = list(zip(*[F[n] for n in names]))
     mu = [sum(c) / len(c) for c in cols]
     sd = [(sum((x - m) ** 2 for x in c) / len(c)) ** 0.5 or 1.0 for c, m in zip(cols, mu)]
-    plan, _ = build(budget, strats)
+    plan, _ = build(budget, strats, SLICES)
     # the first slice: the strategy that solves most problems within FIRST seconds
     first = max(strats, key=lambda s: sum(1 for x in s[2].values() if x <= FIRST))
     json.dump({"mu": mu, "sd": sd, "budget": budget, "first": [first[0], first[1]],
@@ -74,7 +75,7 @@ def plan_for(M, budget, line):
     # problems the first slice already solves need nothing more
     done = {p for n, o, t in strats if n == fname for p, x in t.items() if x <= FIRST}
     strats = [(n, o, {p: x for p, x in t.items() if p not in done}) for n, o, t in strats]
-    plan, _ = build(left, strats) if left > 0 else ([], 0)
+    plan, _ = build(left, strats, SLICES) if left > 0 else ([], 0)
     used = set()
     for s, n, o, g in plan:
         if g:

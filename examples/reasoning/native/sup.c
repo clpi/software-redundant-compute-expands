@@ -165,9 +165,10 @@ static void vbal(int t, int d) {
     int *vv, n; vvec(t, &vv, &n);
     for (int k = 0; k < n; k++) { int v = vv[2 * k]; if (v < MAXV) { if (VC[v] == 0 && NVT < 4096) VT[NVT++] = v; VC[v] += d * vv[2 * k + 1]; } }
 }
+static int PRECF;   /* --prec f: by fewer occurrences only (E's invfreq), arity not first */
 static int prec_gt(int f, int g) {   /* equality least; then by arity, then by fewer occurrences, then by index */
     if (f == EQ) return 0; if (g == EQ) return 1;
-    if (SY[f].arity != SY[g].arity) return SY[f].arity > SY[g].arity;
+    if (!PRECF && SY[f].arity != SY[g].arity) return SY[f].arity > SY[g].arity;
     if (SY[f].freq != SY[g].freq) return SY[f].freq < SY[g].freq;
     return f > g;
 }
@@ -1113,6 +1114,16 @@ static void load_lemmas(const char *path) {
     free(b);
 }
 
+static signed char *PLAIN; static long CPLAIN;   /* per clause: 1 derived by plain inferences from problem clauses, 0 not, -1 unknown */
+static int plain_deriv(int c) {
+    if (c < 0) return 1;
+    if (c >= CPLAIN) { long nc = CPLAIN ? CPLAIN : 1 << 16; while (nc <= c) nc *= 2; PLAIN = xrealloc(PLAIN, nc); memset(PLAIN + CPLAIN, -1, nc - CPLAIN); CPLAIN = nc; }
+    if (PLAIN[c] >= 0) return PLAIN[c];
+    int r = C[c].rule;
+    int v = r == R_INPUT ? 1 : (r == R_LEMMA || r == R_DEFINE || r == R_COMP || r == R_SPLITDEF) ? 0 : -1;
+    if (v < 0) { PLAIN[c] = 0; v = plain_deriv(C[c].p1) && plain_deriv(C[c].p2); }   /* 0 while computing: no cycles */
+    PLAIN[c] = (signed char)v; return v;
+}
 static int BACKON = 1; static long BSUB, BDEM;
 /* backward simplification: the new active clause g removes active clauses it subsumes, and, when it is a
    unit equation, rewrites active clauses it applies to (the rewritten clause goes back to passive) */
@@ -1309,6 +1320,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--maxgiven") && i + 1 < argc) MAXGIVEN = atol(argv[++i]);
         else if (!strcmp(argv[i], "--features")) FEATURES = 1;
         else if (!strcmp(argv[i], "--lazy")) LAZY = 1;
+        else if (!strcmp(argv[i], "--prec") && i + 1 < argc) PRECF = !strcmp(argv[++i], "f");
         else if (!strcmp(argv[i], "--lib") && i + 1 < argc) LIBPATH = argv[++i];
         else if (!strcmp(argv[i], "--axioms-only")) AXONLY = 1;
         else if (!strcmp(argv[i], "--noback")) BACKON = 0;
@@ -1409,12 +1421,13 @@ int main(int argc, char **argv) {
         }
     }
     double secs = now_s() - t0;
-    if (HARVEST) {   /* theory lemmas: every active clause with at most HLITS literals and weight at most HW_, with its proof */
+    if (HARVEST) {   /* theory lemmas: every active clause with at most HLITS literals and weight at most HW_, with its proof
+                        (only clauses derived without lemmas or case splits, so a lemma's proof never nests) */
         FILE *h = fopen(HARVEST, "w"); long nh = 0;
         if (h) {
             for (long i = 0; i < NACT; i++) {
                 int a = ACT[i]; if (C[a].st != 2 || C[a].rule == R_INPUT || C[a].rule == R_LEMMA) continue;
-                if (C[a].n > HLITS || C[a].w > HWMAX) continue;
+                if (C[a].n > HLITS || C[a].w > HWMAX || !plain_deriv(a)) continue;
                 { int lab = 0; for (int q = 0; q < C[a].n; q++) lab |= ISLAB(a, q); if (lab) continue; }   /* conditional clauses are no lemmas */
                 put_lits(h, a); fputc('\t', h); PROOF_NL = 0; write_proof_f(h, a); PROOF_NL = 1; fputc('\n', h); nh++;
             }

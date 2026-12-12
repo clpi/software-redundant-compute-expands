@@ -145,6 +145,20 @@ def main():
         good, note = prove(q, ["--heur", defn, "--sel", sel])
         report(f"e_selection_{sel}", good, note)
 
+    # the schedule hands clauses one strategy proved to the next (SUP_CARRY=1): the final proof still checks
+    sched = os.path.join(tmp, "two.schedule")
+    open(sched, "w").write("0.3\t--nosel --maxgiven 10\n0.7\t--heur e\n")
+    p = os.path.join(tmp, "carry.p")
+    open(p, "w").write(PROBLEMS["boolean_group"])
+    pf = p + ".json"
+    env = dict(os.environ, SUP_CARRY="1", SUP_SCHED=sched, SUP_BIN=exe)
+    out = subprocess.run([os.path.join(REASON, "native", "supsched"), p, "--root", tmp, "--limit", "10", "--proof-json", pf],
+                         capture_output=True, text=True, timeout=60, env=env).stdout
+    good = "Unsatisfiable" in out
+    if good:
+        c = subprocess.run([sys.executable, os.path.join(REASON, "check_gen.py"), p, pf, "--root", tmp], capture_output=True, text=True, timeout=120)
+        good = "CHECKED" in c.stdout and '"lemma"' in open(pf).read()   # the second strategy used what the first proved
+    report("schedule_carry_checks", good, out.strip().splitlines()[-1] if out.strip() else "")
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")
     open(p, "w").write("cnf(s1, axiom, p(a)).\ncnf(s2, axiom, ~p(b)).\n")
