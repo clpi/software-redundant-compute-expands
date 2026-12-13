@@ -70,10 +70,11 @@ def plan_for(M, budget, line):
     near = {p for _, p in dist[:K]}
     strats = [(n, o, {p: x for p, x in t.items() if p in near}) for n, o, t in M["strategies"]]
     fname, fopts = M["first"]
-    out = [(FIRST, fopts)]
-    left = budget - FIRST
+    first = min(FIRST, budget)   # a budget under FIRST gets the first slice alone
+    out = [(first, fopts)]
+    left = budget - first
     # problems the first slice already solves need nothing more
-    done = {p for n, o, t in strats if n == fname for p, x in t.items() if x <= FIRST}
+    done = {p for n, o, t in strats if n == fname for p, x in t.items() if x <= first}
     strats = [(n, o, {p: x for p, x in t.items() if p not in done}) for n, o, t in strats]
     plan, _ = build(left, strats, SLICES) if left > 0 else ([], 0)
     used = set()

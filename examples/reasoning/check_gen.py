@@ -21,6 +21,9 @@ computes the one unifier there and compares; it never searches. Rules:
   {"rule": "taut"}                       a tautology: some atom both ways, or a positive t = t
   {"rule": "define", "name": P, "lits": D}  P, a new 0-ary symbol (in no clause so far), now stands
                                        for "D holds for all values of its variables"; not a clause
+  {"rule": "fundef", "name": f}          f(X1..Xn) = t: f a new function symbol (in no clause so far), the
+                                       Xi distinct variables holding every variable of t, and f not in t
+                                       (a definition of a fresh symbol, as in Twee's goal transformation)
   {"rule": "comp", "name": P}            ~P | D (a variant), from that definition; when D is ground,
                                        also P | ~L for a literal L of D
   {"rule": "splitdef", "from": [i], "parts": [[...], ...], "repl": [...]}  clause i's literals divided
@@ -456,13 +459,28 @@ def check_gen(cls, steps, depth=0, have=None, nest=0):
             defs[nm] = cl
             used.add(nm)
             continue
-        if st.get("rule") == "lemma":
+        if st.get("rule") == "fundef":
+            nm = st.get("name")
+            ok = depth == 0 and nest == 0 and isinstance(nm, str) and re.fullmatch(r"[a-z][A-Za-z0-9_]*", nm) \
+                and nm not in used and nm not in defs
+            ok = ok and len(cl) == 1 and cl[0][0] and cl[0][1][0] == "="
+            if ok:
+                lhs, rhs = cl[0][1][1], cl[0][1][2]
+                if lhs[0] != nm:
+                    lhs, rhs = rhs, lhs
+                xs = lhs[1:]
+                ok = lhs[0] == nm and all(x[0] == "?" for x in xs) and len(set(xs)) == len(xs) \
+                    and nm not in syms_of([(True, rhs)], set()) and tvars(rhs, set()) <= {x[1] for x in xs}
+            if not ok:
+                return f"REJECTED: step {n}: a function definition needs a new symbol over distinct variables", have
+            used.add(nm)
+        elif st.get("rule") == "lemma":
             # a clause proved once (often on another problem) and reused here: its proof, from this
             # problem's own clauses, comes with it and is checked again now
             sub = st.get("proof")
             if depth > 0 or nest >= MAX_NEST or not isinstance(sub, list) or not sub:
                 return f"REJECTED: step {n}: a lemma needs its proof, outside chains and not nested too deep", have
-            if any(not isinstance(x, dict) or x.get("rule") in ("define", "comp", "splitdef", "split") for x in sub):
+            if any(not isinstance(x, dict) or x.get("rule") in ("define", "fundef", "comp", "splitdef", "split") for x in sub):
                 return f"REJECTED: step {n}: a lemma proof holds plain inferences from problem clauses", have
             err, _ = check_gen(cls, sub, 0, None, nest + 1)
             if err:
