@@ -160,14 +160,16 @@ def main():
         good = "CHECKED" in c.stdout and os.path.exists(pf) and '"lemma"' in open(pf).read()   # the second strategy used what the first proved
     report("schedule_carry_checks", good, out.strip().splitlines()[-1] if out.strip() else "")
     # Twee's goal transformation: the conjecture's ground subterms get fresh constants by definitions
-    # (checker rule fundef) and the conjecture is folded over them; the proof still checks
-    for name in ("boolean_group", "eq_nonhorn"):
+    # (checker rule fundef) and the conjecture is folded over them; both problems need the conjecture,
+    # so each proof has to go through the definitions, and it still checks
+    nested = "cnf(n1, axiom, f(a) = b).\ncnf(n2, axiom, g(b) = c).\ncnf(n3, negated_conjecture, g(f(a)) != c).\n"
+    for name, text in (("boolean_group", PROBLEMS["boolean_group"]), ("nested_goal", nested)):
         p = os.path.join(tmp, "tgt_" + name + ".p")
-        open(p, "w").write(PROBLEMS[name] + ("cnf(gq, negated_conjecture, ~q(f(f(c)))).\n" if name == "eq_nonhorn" else ""))
+        open(p, "w").write(text)
         good, note = prove(p, ["--tgt"])
         pf = p + ".json"
         used = good and os.path.exists(pf) and '"fundef"' in open(pf).read()
-        report("goal_transformation_checks_" + name, good and (used or name == "eq_nonhorn"), note)
+        report("goal_transformation_checks_" + name, good and used, note)
     # a satisfiable problem: sup never claims a refutation
     p = os.path.join(tmp, "sat.p")
     open(p, "w").write("cnf(s1, axiom, p(a)).\ncnf(s2, axiom, ~p(b)).\n")
