@@ -184,6 +184,8 @@ class Store:
 
 def encode(t):
     """Table of ints -> (width, unsigned two's complement codes)."""
+    if not t:
+        raise SystemExit("encode: empty table (a domain or automaton with no points)")
     lo, hi = min(t), max(t)
     if lo >= 0:
         w = max(1, hi.bit_length())

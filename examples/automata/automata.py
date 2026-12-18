@@ -418,6 +418,8 @@ def main():
     lib, idol, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
     os.makedirs(outdir, exist_ok=True)
     work = tempfile.mkdtemp()
+    import atexit, shutil
+    atexit.register(shutil.rmtree, work, True)
     learned, stats, oracles, fams_data = {}, {}, {}, {}
     FAMS = families()
     for i, (name, unit, pred, seeds) in enumerate(SOURCES):
