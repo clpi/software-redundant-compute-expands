@@ -195,7 +195,9 @@ static void lpo_put(int s, int t, int r) {
         long nc = LPCAP ? LPCAP * 2 : 1 << 16;
         if (nc > (1L << 25)) { memset(LPK, 0, LPCAP * sizeof(uint64_t)); LPN = 0; }   /* full: start the memo over */
         else {
-            LPK = calloc(nc, sizeof(uint64_t)); LPV = malloc(nc); if (!LPK || !LPV) die("out of memory"); LPCAP = nc;
+            uint64_t *nk = calloc(nc, sizeof(uint64_t)); unsigned char *nvl = malloc(nc);
+            if (!nk || !nvl) { free(nk); free(nvl); free(ok); free(ov); die("out of memory"); }
+            LPK = nk; LPV = nvl; LPCAP = nc;
             for (long i = 0; i < oc; i++) if (ok[i]) { long j = lpo_slot(ok[i]); while (LPK[j]) j = (j + 1) & (LPCAP - 1); LPK[j] = ok[i]; LPV[j] = ov[i]; }
             free(ok); free(ov);
         }
@@ -1115,8 +1117,25 @@ static void parse_file(const char *path, const char *root, char **sel, int nsel,
     char *b = readall(path); if (!b) { BAD = 1; WHY = "cannot open an included file"; return; }
     lex(b); free(b); parse_toks(root, sel, nsel, depth);
 }
-static void mark_conj(int t) { if (ISVAR(t)) return; SY[T[t].f].conj = 1; for (int i = 0; i < T[t].n; i++) mark_conj(ARG(t, i)); }
-static void count_syms(int t) { if (ISVAR(t)) return; SY[T[t].f].freq++; for (int i = 0; i < T[t].n; i++) count_syms(ARG(t, i)); }
+/* symbol occurrences in the input clauses, counted as in the term trees but walked as the shared graph
+   (each term once, with its number of tree occurrences): unfolding can make terms exponentially large as trees */
+static unsigned char *MKV; static double *MULT; static long CMKV;
+static void mkv_room(void) { if (CMKV >= NT) return; long nc = CMKV ? CMKV : 1 << 16; while (nc < NT) nc *= 2; MKV = xrealloc(MKV, nc); MULT = xrealloc(MULT, nc * sizeof(double)); CMKV = nc; }
+static void mark_conj_rec(int t) { if (ISVAR(t) || MKV[t]) return; MKV[t] = 1; SY[T[t].f].conj = 1; for (int i = 0; i < T[t].n; i++) mark_conj_rec(ARG(t, i)); }
+static void mark_conj_all(long nprob) {
+    mkv_room(); memset(MKV, 0, CMKV);
+    for (long i = 0; i < nprob; i++) if (C[INPUTS[i]].goal) for (int k = 0; k < C[INPUTS[i]].n; k++) mark_conj_rec(AT(INPUTS[i], k));
+}
+static void count_syms_all(long nprob) {
+    mkv_room(); memset(MULT, 0, CMKV * sizeof(double));
+    int maxt = -1;
+    for (long i = 0; i < nprob; i++) for (int k = 0; k < C[INPUTS[i]].n; k++) { int a = AT(INPUTS[i], k); MULT[a] += 1; if (a > maxt) maxt = a; }
+    for (int t = maxt; t >= 0; t--) {   /* arguments are made before the terms holding them: smaller ids */
+        if (MULT[t] == 0 || ISVAR(t)) continue;
+        double m = MULT[t]; SY[T[t].f].freq = m + SY[T[t].f].freq > 1e9 ? 1000000000 : SY[T[t].f].freq + (int)m;
+        for (int i = 0; i < T[t].n; i++) MULT[ARG(t, i)] += m;
+    }
+}
 
 /* ---------------- proof output in check_gen.py's form */
 static void put_str(FILE *f, const char *s) { fputc('"', f); for (; *s; s++) { if (*s == '"' || *s == '\\') fputc('\\', f); fputc(*s, f); } fputc('"', f); }
@@ -1402,9 +1421,20 @@ static void tgt_apply(void) {
 static int UNFOLD; static long UNFOLDN;
 static int std_w(int t) { if (ISVAR(t)) return 1; int w = 2; for (int i = 0; i < T[t].n; i++) w += std_w(ARG(t, i)); return w; }
 static int has_sym(int t, int f) { if (ISVAR(t)) return 0; if (T[t].f == f) return 1; if (T[t].gr && T[t].n == 0) return 0; for (int i = 0; i < T[t].n; i++) if (has_sym(ARG(t, i), f)) return 1; return 0; }
+/* whether a shared term holds f, cached per term for the definition at hand (HFSTAMP), so a term that
+   unfolding makes exponentially large as a tree is still walked once as a graph */
+static unsigned *HFS; static char *HFV; static long CHF; static unsigned HFSTAMP;
+static int hasf(int t, int f) {
+    if (ISVAR(t)) return 0;
+    if (t >= CHF) { long nc = CHF ? CHF : 1 << 16; while (nc <= t) nc *= 2; HFS = xrealloc(HFS, nc * sizeof(unsigned)); HFV = xrealloc(HFV, nc); memset(HFS + CHF, 0, (nc - CHF) * sizeof(unsigned)); CHF = nc; }
+    if (HFS[t] == HFSTAMP) return HFV[t];
+    int r = T[t].f == f; for (int i = 0; i < T[t].n && !r; i++) r = hasf(ARG(t, i), f);
+    if (t >= CHF) return r;   /* a recursive call grew nothing past t, but stay safe */
+    HFS[t] = HFSTAMP; HFV[t] = (char)r; return r;
+}
 static int find_sym(int t, int f, int *path, int depth) {   /* an occurrence of f in t, innermost first: its depth, or -1 */
-    if (ISVAR(t) || depth >= 250) return -1;
-    for (int i = 0; i < T[t].n; i++) { path[depth] = i; int r = find_sym(ARG(t, i), f, path, depth + 1); if (r >= 0) return r; }
+    if (ISVAR(t) || depth >= 250 || !hasf(t, f)) return -1;
+    for (int i = 0; i < T[t].n; i++) { if (!hasf(ARG(t, i), f)) continue; path[depth] = i; int r = find_sym(ARG(t, i), f, path, depth + 1); if (r >= 0) return r; }
     return T[t].f == f ? depth : -1;
 }
 static int def_side(int c) {   /* the side of unit c that is f(distinct variables) defined by the other side, or -1 */
@@ -1426,12 +1456,13 @@ static void unfold_apply(void) {
         long di = -1; int side = -1;
         for (long i = 0; i < NINPUTS && di < 0; i++) { int c = INPUTS[i]; if (C[c].goal) continue; int d = def_side(c); if (d >= 0) { di = i; side = d; } }
         if (di < 0) return;
-        int dc = INPUTS[di], l = ARG(AT(dc, 0), side), r = ARG(AT(dc, 0), 1 - side), f = T[l].f;
+        int dc = INPUTS[di], l = ARG(AT(dc, 0), side), r = ARG(AT(dc, 0), 1 - side), f = T[l].f; HFSTAMP++;
         INPUTS[di] = INPUTS[--NINPUTS]; UNFOLDN++;
         for (long i = 0; i < NINPUTS; i++) {
             int c = INPUTS[i], path[256];
             for (int k = 0; k < C[c].n; k++) {
                 for (int guard = 0; guard < 100000; guard++) {
+                    if ((guard & 63) == 0) halt_check(); if (HALT) return;   /* out of time: what is unfolded so far stays (each step is checked) */
                     int len = find_sym(AT(c, k), f, path, 0); if (len < 0) break;
                     int t = sub_at(AT(c, k), path, len), m = NTR;
                     if (!match(l, t)) { undo_to(m); break; }
@@ -1655,8 +1686,8 @@ int main(int argc, char **argv) {
     if (TGT) tgt_apply();
     long nprob = NINPUTS;
     if (LIBPATH) load_lemmas(LIBPATH);
-    for (long i = 0; i < nprob; i++) for (int k = 0; k < C[INPUTS[i]].n; k++) count_syms(AT(INPUTS[i], k));
-    for (long i = 0; i < nprob; i++) if (C[INPUTS[i]].goal) for (int k = 0; k < C[INPUTS[i]].n; k++) mark_conj(AT(INPUTS[i], k));
+    count_syms_all(nprob);
+    mark_conj_all(nprob);
     if (FEATURES) {   /* the problem's shape, for choosing strategies: one line of numbers, then stop */
         long ncl = nprob, units = 0, horn = 0, ground = 0, goals = 0, lits = 0, eqlits = 0, poseq = 0, maxlen = 0, maxw = 0, neglits = 0;
         for (long i = 0; i < nprob; i++) {

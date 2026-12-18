@@ -226,12 +226,24 @@ def main():
     out = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--unfold"], capture_output=True, text=True).stdout
     good, note = prove(p, ["--unfold"])
     report("unfold_definition_checks", good and "unfolded 1" in out, note)
+    # a definition that duplicates its argument, nested 30 deep: unfolding walks shared terms once and stops at the limit
+    p = os.path.join(tmp, "unfold_dup.p")
+    nest = "a"
+    for _ in range(30):
+        nest = f"f({nest})"
+    open(p, "w").write(f"cnf(d, axiom, f(X) = g(X,X)).\ncnf(g, negated_conjecture, p({nest})).\ncnf(h, axiom, ~q(a)).\n")
+    t0 = time.time()
+    subprocess.run([exe, p, "--root", tmp, "--limit", "0.5", "--unfold"], capture_output=True, text=True, timeout=60)
+    report("unfold_duplicating_definition_on_time", time.time() - t0 < 2, f"{time.time() - t0:.2f} s")
     # goal definitions over variables (--tgt 2): sF(X) = f(X, g(X)) is a fundef step with an argument
     p = os.path.join(tmp, "tgt2.p")
     open(p, "w").write("cnf(a1, axiom, f(X, g(X)) = h(X)).\ncnf(a2, axiom, h(a) = b).\n"
                        "cnf(g1, negated_conjecture, f(Y, g(Y)) != b).\n")
     good, note = prove(p, ["--tgt", "2"])
-    steps = json.load(open(p + ".json")) if good else []
+    steps = []
+    if good:
+        with open(p + ".json") as fh:
+            steps = json.load(fh)
     report("goal_definition_over_variables", good and any(st.get("rule") == "fundef" and len(st["lits"][0][1][1]) > 1 for st in steps), note)
     # the other new options each still refute the group problem with a proof that checks
     for extra in (["--lpo"], ["--prec", "o"], ["--prec", "r"], ["--prec", "F"], ["--nwc", "3"], ["--lrs"], ["--urr"],
