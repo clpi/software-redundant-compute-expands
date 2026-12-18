@@ -26,6 +26,10 @@ cnf(c6, axiom, t(f(a), f(a))).
 cnf(c7, axiom, a = b | a = c).
 cnf(c8, axiom, ~q(a)).
 cnf(c9, axiom, X != f(X) | u(X)).
+cnf(ac1, axiom, g(X, Y) = g(Y, X)).
+cnf(ac2, axiom, g(g(X, Y), Z) = g(X, g(Y, Z))).
+cnf(ac3, axiom, g(a, g(b, X)) != g(X, g(b, a)) | v(X)).
+cnf(ac4, axiom, g(a, b) != g(b, b) | v(a)).
 """
 
 
@@ -60,7 +64,15 @@ INPUTS = {
     "c7": [lit(True, ["=", A, B]), lit(True, ["=", A, Cc])],
     "c8": [lit(False, ["q", A])],
     "c9": [lit(False, ["=", V(0), ["f", V(0)]]), lit(True, ["u", V(0)])],
+    "ac1": [lit(True, ["=", ["g", V(0), V(1)], ["g", V(1), V(0)]])],
+    "ac2": [lit(True, ["=", ["g", ["g", V(0), V(1)], V(2)], ["g", V(0), ["g", V(1), V(2)]]])],
+    "ac3": [lit(False, ["=", ["g", A, ["g", B, V(0)]], ["g", V(0), ["g", B, A]]]), lit(True, ["v", V(0)])],
+    "ac4": [lit(False, ["=", ["g", A, B], ["g", B, B]]), lit(True, ["v", A])],
 }
+
+
+def acres(src, frm):
+    return [inp("ac1"), inp("ac2"), inp(src), step("s", [lit(True, ["v", V(0) if src == "ac3" else A])], rule="acres", **{"from": frm})]
 
 
 def inp(name):
@@ -68,6 +80,11 @@ def inp(name):
 
 
 CASES = [
+    ("acres", acres("ac3", ["ac3", 0, "ac1", "ac2"]), True),
+    ("acres without associativity", acres("ac3", ["ac3", 0, "ac1"]), False),
+    ("acres citing a non-AC clause", acres("ac3", ["ac3", 0, "ac1", "ac2", "ac3"]), False),
+    ("acres sides not AC-equal", acres("ac4", ["ac4", 0, "ac1", "ac2"]), False),
+    ("acres on a positive literal", acres("ac3", ["ac3", 1, "ac1", "ac2"]), False),
     # (name, steps, should check (the whole list, last clause need not be empty unless final=True))
     ("res", [inp("c1"), inp("c2"), step("r", [lit(True, ["q", A])], rule="res", **{"from": ["c1", 0, "c2", 0]})], True),
     ("res wrong conclusion", [inp("c1"), inp("c2"), step("r", [lit(True, ["q", B])], rule="res", **{"from": ["c1", 0, "c2", 0]})], False),
