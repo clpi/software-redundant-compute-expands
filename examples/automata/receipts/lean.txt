@@ -1,0 +1,49 @@
+'Automata.runFrom_append' does not depend on any axioms
+'Automata.prod_runFrom' does not depend on any axioms
+'Automata.prod_beh' does not depend on any axioms
+'Automata.prod_comm' does not depend on any axioms
+'Automata.prod_assoc' does not depend on any axioms
+'Automata.cascade_runFrom' does not depend on any axioms
+'Automata.cascade_beh' does not depend on any axioms
+'Automata.hom_runFrom' does not depend on any axioms
+'Automata.hom_beh' does not depend on any axioms
+'Automata.toCanon_beh' does not depend on any axioms
+'Automata.resid_eq_iff' depends on axioms: [Quot.sound]
+'Automata.resid_step' does not depend on any axioms
+'Automata.prod_resid' depends on axioms: [Quot.sound]
+'Automata.prod_resid_congr' depends on axioms: [Quot.sound]
+'Automata.insert_sound' depends on axioms: [propext]
+'Automata.build_sound' depends on axioms: [propext]
+'Automata.mem_keys_insert' depends on axioms: [propext, Quot.sound]
+'Automata.mem_keys_build' depends on axioms: [propext, Quot.sound]
+'Automata.keys_mono' depends on axioms: [propext, Quot.sound]
+'Automata.lookup_sound' depends on axioms: [propext]
+'Automata.lookup_some' depends on axioms: [propext, Quot.sound]
+'Automata.incr_eq_scratch' depends on axioms: [propext, Quot.sound]
+'Automata.insert_nodup' depends on axioms: [propext, Quot.sound]
+'Automata.build_nodup' depends on axioms: [propext, Quot.sound]
+'Automata.ev_append' depends on axioms: [propext, Quot.sound]
+'Automata.find_spec' depends on axioms: [propext]
+'Automata.find_lt' depends on axioms: [propext]
+'Automata.mk_spec' depends on axioms: [propext]
+'Automata.mk_wf' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Automata.mkLeaf_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Automata.mkMux_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Automata.cof_below' depends on axioms: [propext, Quot.sound]
+'Automata.synth_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Automata.Controls.c1_quotient_needs_output' does not depend on any axioms
+'Automata.Controls.c2_product_same_symbol' does not depend on any axioms
+'Automata.Controls.c3_key_must_capture_inputs' depends on axioms: [propext]
+'Automata.Controls.c4_forgetting_loses_reach' depends on axioms: [propext, Quot.sound]
+'Automata.Controls.c5_key_needs_variable' depends on axioms: [propext, Quot.sound]
+'Automata.Controls.c6_synthesis_needs_below' depends on axioms: [propext]
+'Automata.Controls.c7_product_memo_needs_both' does not depend on any axioms
+PASS Lean: 40 theorems printed, axioms within propext, Classical.choice, Quot.sound
+mutant killed cascade-reads-old-output
+mutant killed hom-without-output
+mutant killed memo-overwrites
+mutant killed hashcons-wrong-index
+mutant killed synth-swaps-children
+mutant killed cofactor-negated
+mutant killed c1-claims-output-free-quotient
+mutant killed c6-claims-synthesis-without-below

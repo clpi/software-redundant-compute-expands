@@ -1,0 +1,541 @@
+{
+ "controls": [
+  {
+   "control": "flipped-accept-caught",
+   "ok": true
+  },
+  {
+   "control": "match-by-output-only-wrong",
+   "idol_says": 1,
+   "ok": true,
+   "store_says": 0,
+   "word": "ff"
+  },
+  {
+   "control": "memo-key-needs-op",
+   "diff_7_stale": 1,
+   "ok": true,
+   "or_7": 1
+  },
+  {
+   "control": "date-conformance-alone-insufficient",
+   "family_mismatches": 2424,
+   "first": "0004-02-30",
+   "ok": true,
+   "states": 31
+  }
+ ],
+ "exhaustive_checks": [
+  {
+   "accepted": 138,
+   "family": "all words of length 0..5 over '0127 89afAFg_x'",
+   "language": "run2",
+   "mismatches": 0,
+   "words": 579195
+  },
+  {
+   "accepted": 2340,
+   "family": "all words of length 0..5 over '0127 89afAFg_x'",
+   "language": "run8",
+   "mismatches": 0,
+   "words": 579195
+  },
+  {
+   "accepted": 13902,
+   "family": "all words of length 0..5 over '0127 89afAFg_x'",
+   "language": "run10",
+   "mismatches": 0,
+   "words": 579195
+  },
+  {
+   "accepted": 144210,
+   "family": "all words of length 0..5 over '0127 89afAFg_x'",
+   "language": "run16",
+   "mismatches": 0,
+   "words": 579195
+  },
+  {
+   "accepted": 172800,
+   "family": "HH:MM:SS and HH:MM:SS.5, each field 00..99",
+   "language": "lti",
+   "mismatches": 0,
+   "words": 2000000
+  },
+  {
+   "accepted": 3652059,
+   "family": "YYYY-MM-DD, YYYY 0000..9999, MM 00..13, DD 00..32",
+   "language": "lda",
+   "mismatches": 0,
+   "words": 4620000
+  },
+  {
+   "accepted": 12785,
+   "family": "all words of length 0..4 over 'AQBgw+/-_=*' and byte 0x80, and length 8 over 'AQ=+-'",
+   "language": "b64std",
+   "mismatches": 0,
+   "words": 413246
+  },
+  {
+   "accepted": 12785,
+   "family": "all words of length 0..4 over 'AQBgw+/-_=*' and byte 0x80, and length 8 over 'AQ=+-'",
+   "language": "b64url",
+   "mismatches": 0,
+   "words": 413246
+  }
+ ],
+ "final_canon": {
+  "and(b64std,b64url)": "3cb38c07c566b02adb4074678122b8c79d4c69806eac47c84ae7defe4ea80e4d",
+  "b64std": "94f69a67773e95a77c46af1b10bf34061530daee6a0c8fb01f510c2490034c08",
+  "b64url": "b844068a4677c3aa8bcabf17c370009317480c8f21f52f4dec1a08918c7aa77b",
+  "diff(run10,run16)": "c55b90509b8cb9bac53fbdddfc93d4e572685c509f1218423c43a5d6013bbd48",
+  "diff(run16,run10)": "ed60668375782cbd363795de8f47f42bf60242e62f348e37f47b5033fa60258b",
+  "diff(run2,run16)": "c55b90509b8cb9bac53fbdddfc93d4e572685c509f1218423c43a5d6013bbd48",
+  "diff(run2,run8)": "c55b90509b8cb9bac53fbdddfc93d4e572685c509f1218423c43a5d6013bbd48",
+  "diff(run8,run10)": "c55b90509b8cb9bac53fbdddfc93d4e572685c509f1218423c43a5d6013bbd48",
+  "lda": "86889d16e0881c55bd4cc5888be9403ce09c3365ca90d0be09ec9aad92f41329",
+  "lti": "c8002970dd87a89da4f8794506c0d8fff09d24b0d0484da55e0f666abc5c845a",
+  "or(lti,lda)": "39007ff1c491ecab94b92283cb44e59d0f95d4b6238ce03e543790decd00d5d0",
+  "or(run2,run8)": "aba903dfb5ad46beade5f669900b7e3b6f0349874fd14422b44b071c9b84be17",
+  "or(run8,run10)": "c987d0aeaa6af693b05043c3551a082ca05d9fcaf28c791632d2e2d7528cbf19",
+  "run10": "c987d0aeaa6af693b05043c3551a082ca05d9fcaf28c791632d2e2d7528cbf19",
+  "run16": "be34dcf2da5d319c526de95f9b4db6e56e140c8ebf488122bf027b5bab64f7dc",
+  "run2": "4d5d885c7d3b02e2205a3c455c1677cee59d60942da0a29dc5b681ced3387948",
+  "run8": "aba903dfb5ad46beade5f669900b7e3b6f0349874fd14422b44b071c9b84be17",
+  "xor(b64std,b64url)": "6de3d616172b4107b777ce31db962aedfc1cc0b8926186bfc16bba3310bd4608"
+ },
+ "final_store_nodes": 89,
+ "learned": {
+  "b64std": {
+   "batches": 19,
+   "classes": 5,
+   "harness_sha256": "2e984144622e9e36c74f04442c08177ba5c317ef58ff8dde3d326fd83e0300cd",
+   "queries": 683708,
+   "rounds": 4,
+   "states": 9,
+   "suffixes": 13,
+   "tests": 864380,
+   "w_method_extra_states": 2
+  },
+  "b64url": {
+   "batches": 19,
+   "classes": 5,
+   "harness_sha256": "4168e0133f9a43a1c487069bb37d297ed544e4a6206d91edc22d9566422e5aee",
+   "queries": 683580,
+   "rounds": 4,
+   "states": 9,
+   "suffixes": 13,
+   "tests": 864134,
+   "w_method_extra_states": 2
+  },
+  "lda": {
+   "batches": 88,
+   "classes": 11,
+   "harness_sha256": "355d1461170972b2c548163944734e0276d0473b375b6c253b820d3371a5bc93",
+   "queries": 6543129,
+   "rounds": 14,
+   "states": 33,
+   "suffixes": 87,
+   "tests": 16234361,
+   "w_method_extra_states": 0
+  },
+  "lti": {
+   "batches": 29,
+   "classes": 8,
+   "harness_sha256": "4da1b0a7c9f0c4407f4f6c5b6583a2e22408888384edcb31d884cf99619b4570",
+   "queries": 2546634,
+   "rounds": 3,
+   "states": 13,
+   "suffixes": 14,
+   "tests": 2769445,
+   "w_method_extra_states": 2
+  },
+  "run10": {
+   "batches": 9,
+   "classes": 3,
+   "harness_sha256": "f2154ecca1615031bf8a6a594459935ca06951750ff20518d5c624b7b4f7ae56",
+   "queries": 636116,
+   "rounds": 2,
+   "states": 3,
+   "suffixes": 3,
+   "tests": 646358,
+   "w_method_extra_states": 2
+  },
+  "run16": {
+   "batches": 9,
+   "classes": 3,
+   "harness_sha256": "d3b1990260dbe74935e7cd291290ccfb4d71606c46b1aabaac2c885d10e50d7c",
+   "queries": 635921,
+   "rounds": 2,
+   "states": 3,
+   "suffixes": 3,
+   "tests": 646279,
+   "w_method_extra_states": 2
+  },
+  "run2": {
+   "batches": 9,
+   "classes": 3,
+   "harness_sha256": "3e79252444dabc67a4188377a6b486577d428200b260ac3ee828eed06e42e096",
+   "queries": 635803,
+   "rounds": 2,
+   "states": 3,
+   "suffixes": 3,
+   "tests": 646120,
+   "w_method_extra_states": 2
+  },
+  "run8": {
+   "batches": 9,
+   "classes": 3,
+   "harness_sha256": "967639659b2ff6709a9ccf7c8acbe13c0633c13b84aa5423958d98157842b371",
+   "queries": 636159,
+   "rounds": 2,
+   "states": 3,
+   "suffixes": 3,
+   "tests": 646438,
+   "w_method_extra_states": 2
+  }
+ },
+ "orders": {
+  "listed": {
+   "assoc_same_node": true,
+   "comm_same_node": true,
+   "emptiness": {
+    "and(b64std,b64url)": false,
+    "diff(run10,run16)": true,
+    "diff(run16,run10)": false,
+    "diff(run2,run16)": true,
+    "diff(run2,run8)": true,
+    "diff(run8,run10)": true,
+    "or(lti,lda)": false,
+    "or(run2,run8)": false,
+    "or(run8,run10)": false,
+    "xor(b64std,b64url)": false
+   },
+   "order": [
+    "run2",
+    "run8",
+    "run10",
+    "run16",
+    "lti",
+    "lda",
+    "b64std",
+    "b64url"
+   ],
+   "scratch_refine_steps_total": 2496,
+   "sizes": {
+    "and(b64std,b64url)": 9,
+    "b64std": 9,
+    "b64url": 9,
+    "diff(run10,run16)": 1,
+    "diff(run16,run10)": 5,
+    "diff(run2,run16)": 1,
+    "diff(run2,run8)": 1,
+    "diff(run8,run10)": 1,
+    "lda": 33,
+    "lti": 13,
+    "or(lti,lda)": 45,
+    "or(run2,run8)": 3,
+    "or(run8,run10)": 3,
+    "run10": 3,
+    "run16": 3,
+    "run2": 3,
+    "run8": 3,
+    "xor(b64std,b64url)": 22
+   },
+   "store_nodes_before_checks": 89,
+   "work": {
+    "appended": 89,
+    "cand_checks": 7086,
+    "matched": 98,
+    "memo_hits": 20041,
+    "pairs_explored": 145,
+    "refine_steps": 1992
+   }
+  },
+  "reverse": {
+   "assoc_same_node": true,
+   "comm_same_node": true,
+   "emptiness": {
+    "and(b64std,b64url)": false,
+    "diff(run10,run16)": true,
+    "diff(run16,run10)": false,
+    "diff(run2,run16)": true,
+    "diff(run2,run8)": true,
+    "diff(run8,run10)": true,
+    "or(lti,lda)": false,
+    "or(run2,run8)": false,
+    "or(run8,run10)": false,
+    "xor(b64std,b64url)": false
+   },
+   "order": [
+    "b64url",
+    "b64std",
+    "lda",
+    "lti",
+    "run16",
+    "run10",
+    "run8",
+    "run2"
+   ],
+   "scratch_refine_steps_total": 4573,
+   "sizes": {
+    "and(b64std,b64url)": 9,
+    "b64std": 9,
+    "b64url": 9,
+    "diff(run10,run16)": 1,
+    "diff(run16,run10)": 5,
+    "diff(run2,run16)": 1,
+    "diff(run2,run8)": 1,
+    "diff(run8,run10)": 1,
+    "lda": 33,
+    "lti": 13,
+    "or(lti,lda)": 45,
+    "or(run2,run8)": 3,
+    "or(run8,run10)": 3,
+    "run10": 3,
+    "run16": 3,
+    "run2": 3,
+    "run8": 3,
+    "xor(b64std,b64url)": 22
+   },
+   "store_nodes_before_checks": 89,
+   "work": {
+    "appended": 89,
+    "cand_checks": 8457,
+    "matched": 98,
+    "memo_hits": 10105,
+    "pairs_explored": 145,
+    "refine_steps": 1967
+   }
+  },
+  "shuffle1": {
+   "assoc_same_node": true,
+   "comm_same_node": true,
+   "emptiness": {
+    "and(b64std,b64url)": false,
+    "diff(run10,run16)": true,
+    "diff(run16,run10)": false,
+    "diff(run2,run16)": true,
+    "diff(run2,run8)": true,
+    "diff(run8,run10)": true,
+    "or(lti,lda)": false,
+    "or(run2,run8)": false,
+    "or(run8,run10)": false,
+    "xor(b64std,b64url)": false
+   },
+   "order": [
+    "run16",
+    "b64std",
+    "run8",
+    "lda",
+    "b64url",
+    "run2",
+    "lti",
+    "run10"
+   ],
+   "scratch_refine_steps_total": 3622,
+   "sizes": {
+    "and(b64std,b64url)": 9,
+    "b64std": 9,
+    "b64url": 9,
+    "diff(run10,run16)": 1,
+    "diff(run16,run10)": 5,
+    "diff(run2,run16)": 1,
+    "diff(run2,run8)": 1,
+    "diff(run8,run10)": 1,
+    "lda": 33,
+    "lti": 13,
+    "or(lti,lda)": 45,
+    "or(run2,run8)": 3,
+    "or(run8,run10)": 3,
+    "run10": 3,
+    "run16": 3,
+    "run2": 3,
+    "run8": 3,
+    "xor(b64std,b64url)": 22
+   },
+   "store_nodes_before_checks": 89,
+   "work": {
+    "appended": 89,
+    "cand_checks": 7791,
+    "matched": 98,
+    "memo_hits": 20025,
+    "pairs_explored": 145,
+    "refine_steps": 1985
+   }
+  },
+  "shuffle2": {
+   "assoc_same_node": true,
+   "comm_same_node": true,
+   "emptiness": {
+    "and(b64std,b64url)": false,
+    "diff(run10,run16)": true,
+    "diff(run16,run10)": false,
+    "diff(run2,run16)": true,
+    "diff(run2,run8)": true,
+    "diff(run8,run10)": true,
+    "or(lti,lda)": false,
+    "or(run2,run8)": false,
+    "or(run8,run10)": false,
+    "xor(b64std,b64url)": false
+   },
+   "order": [
+    "lda",
+    "run16",
+    "lti",
+    "run8",
+    "run10",
+    "b64std",
+    "b64url",
+    "run2"
+   ],
+   "scratch_refine_steps_total": 4818,
+   "sizes": {
+    "and(b64std,b64url)": 9,
+    "b64std": 9,
+    "b64url": 9,
+    "diff(run10,run16)": 1,
+    "diff(run16,run10)": 5,
+    "diff(run2,run16)": 1,
+    "diff(run2,run8)": 1,
+    "diff(run8,run10)": 1,
+    "lda": 33,
+    "lti": 13,
+    "or(lti,lda)": 45,
+    "or(run2,run8)": 3,
+    "or(run8,run10)": 3,
+    "run10": 3,
+    "run16": 3,
+    "run2": 3,
+    "run8": 3,
+    "xor(b64std,b64url)": 22
+   },
+   "store_nodes_before_checks": 89,
+   "work": {
+    "appended": 89,
+    "cand_checks": 8899,
+    "matched": 98,
+    "memo_hits": 10057,
+    "pairs_explored": 145,
+    "refine_steps": 1678
+   }
+  },
+  "shuffle3": {
+   "assoc_same_node": true,
+   "comm_same_node": true,
+   "emptiness": {
+    "and(b64std,b64url)": false,
+    "diff(run10,run16)": true,
+    "diff(run16,run10)": false,
+    "diff(run2,run16)": true,
+    "diff(run2,run8)": true,
+    "diff(run8,run10)": true,
+    "or(lti,lda)": false,
+    "or(run2,run8)": false,
+    "or(run8,run10)": false,
+    "xor(b64std,b64url)": false
+   },
+   "order": [
+    "run2",
+    "lda",
+    "b64url",
+    "run10",
+    "run8",
+    "b64std",
+    "lti",
+    "run16"
+   ],
+   "scratch_refine_steps_total": 4285,
+   "sizes": {
+    "and(b64std,b64url)": 9,
+    "b64std": 9,
+    "b64url": 9,
+    "diff(run10,run16)": 1,
+    "diff(run16,run10)": 5,
+    "diff(run2,run16)": 1,
+    "diff(run2,run8)": 1,
+    "diff(run8,run10)": 1,
+    "lda": 33,
+    "lti": 13,
+    "or(lti,lda)": 45,
+    "or(run2,run8)": 3,
+    "or(run8,run10)": 3,
+    "run10": 3,
+    "run16": 3,
+    "run2": 3,
+    "run8": 3,
+    "xor(b64std,b64url)": 22
+   },
+   "store_nodes_before_checks": 89,
+   "work": {
+    "appended": 89,
+    "cand_checks": 7872,
+    "matched": 98,
+    "memo_hits": 20041,
+    "pairs_explored": 145,
+    "refine_steps": 1992
+   }
+  }
+ },
+ "premise": {
+  "b64std": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "b64url": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "lda": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 0 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "lti": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run10": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run16": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run2": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run8": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached"
+ },
+ "product_checks": [
+  {
+   "mismatches": 0,
+   "product": "diff(run2,run8)",
+   "tests": 13862
+  },
+  {
+   "mismatches": 0,
+   "product": "diff(run8,run10)",
+   "tests": 13862
+  },
+  {
+   "mismatches": 0,
+   "product": "diff(run10,run16)",
+   "tests": 13862
+  },
+  {
+   "mismatches": 0,
+   "product": "diff(run2,run16)",
+   "tests": 13862
+  },
+  {
+   "mismatches": 0,
+   "product": "diff(run16,run10)",
+   "tests": 13862
+  },
+  {
+   "mismatches": 0,
+   "product": "or(lti,lda)",
+   "tests": 58830
+  },
+  {
+   "mismatches": 0,
+   "product": "and(b64std,b64url)",
+   "tests": 21648
+  },
+  {
+   "mismatches": 0,
+   "product": "xor(b64std,b64url)",
+   "tests": 21648
+  },
+  {
+   "mismatches": 0,
+   "product": "or(run2,run8)",
+   "tests": 13862
+  },
+  {
+   "mismatches": 0,
+   "product": "or(run8,run10)",
+   "tests": 13862
+  }
+ ]
+}
