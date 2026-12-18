@@ -236,7 +236,7 @@ static int kbo_lex(int s, int t) { for (int i = 0; i < T[s].n; i++) { int r = kb
 
 /* ---------------- clauses */
 enum { R_INPUT, R_RES, R_SUP, R_EQRES, R_FACT, R_EQFACT, R_LEMMA, R_DEFINE, R_COMP, R_SPLITDEF, R_FUNDEF };
-typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew; long age; char st, rule, goal; uint64_t mask; } clause;   /* st: 0 record only, 1 passive, 2 active, 3 gone */
+typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew; long age; char st, rule, goal, psel; uint64_t mask; } clause;   /* psel: E's P-selection, every positive literal selected too */   /* st: 0 record only, 1 passive, 2 active, 3 gone */
 static clause *C; static int NC, CC;
 static char *LS; static int *LA; static char *LE; static long NL, CL;   /* sign, atom, eligible */
 static int *PATHS; static long NPATH, CPATH;
@@ -297,16 +297,17 @@ static int vars_covered(int t, int c) {   /* every variable of t occurs in a neg
     if (ISVAR(t)) { for (int j = 0; j < C[c].n; j++) if (!SG(c, j) && var_in(t, AT(c, j))) return 1; return 0; }
     if (T[t].gr) return 1; for (int i = 0; i < T[t].n; i++) if (!vars_covered(ARG(t, i), c)) return 0; return 1;
 }
+static int PSEL, SCDIFF;   /* --psel: E's PSelectComplex family; SCDIFF: select_complex took its last branch */
 static int select_complex(int c) {   /* E's SelectComplex: a negative x != y; else the lightest ground negative; else the largest size difference */
-    int best = -1, bw = 1 << 30;
+    int best = -1, bw = 1 << 30; SCDIFF = 0;
     for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i)) continue; int a = AT(c, i); if (ISEQ(a) && ISVAR(ARG(a, 0)) && ISVAR(ARG(a, 1))) return i; }
     for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i) || !T[AT(c, i)].gr) continue; if (T[AT(c, i)].w < bw) { bw = T[AT(c, i)].w; best = i; } }
-    if (best >= 0) return best; bw = -1;
+    if (best >= 0) return best; bw = -1; SCDIFF = 1;
     for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i)) continue; int d = lit_diff(AT(c, i)); if (d > bw) { bw = d; best = i; } }
     return best;
 }
 static void set_elig(int c) {   /* maximal literals, then selection, before any substitution */
-    clause *x = &C[c]; x->sel = -1;
+    clause *x = &C[c]; x->sel = -1; x->psel = 0;
     int nmax = 0, pos = 0, neg = 0;
     for (int i = 0; i < x->n; i++) {
         if (ISLAB(c, i)) { EL(c, i) = 0; continue; }
@@ -328,11 +329,11 @@ static void set_elig(int c) {   /* maximal literals, then selection, before any 
         return;
     }
     int horn = pos <= 1;
-    if (SELON == 4) { x->sel = select_complex(c); return; }                         /* E's SelectComplex */
-    if (SELON == 5) { if (!(horn && nmax == 1)) x->sel = select_complex(c); return; } /* ... except a Horn clause with one maximal literal */
+    if (SELON == 4) { x->sel = select_complex(c); x->psel = PSEL && SCDIFF && x->sel >= 0; return; }                         /* E's SelectComplex */
+    if (SELON == 5) { if (!(horn && nmax == 1)) { x->sel = select_complex(c); x->psel = PSEL && SCDIFF && x->sel >= 0; } return; } /* ... except a Horn clause with one maximal literal */
     if (SELON == 6) {                                                                   /* ... except a range-restricted Horn clause */
         int rr = horn; for (int i = 0; i < x->n && rr; i++) if (SG(c, i) && !ISLAB(c, i) && !vars_covered(AT(c, i), c)) rr = 0;
-        if (!rr) x->sel = select_complex(c); return;
+        if (!rr) { x->sel = select_complex(c); x->psel = PSEL && SCDIFF && x->sel >= 0; } return;
     }
     /* 7: E's SelectMaxLComplexAvoidPosPred (only with two or more maximal literals); 8: SelectNewComplexAHP.
        Both avoid a negative literal whose predicate also heads a positive literal. */
@@ -353,8 +354,8 @@ static void set_elig(int c) {   /* maximal literals, then selection, before any 
     }
     x->sel = (int)best;
 }
-static int elig_into(int c, int i) { return C[c].sel >= 0 ? i == C[c].sel : EL(c, i); }
-static int elig_from(int c, int i) { return C[c].sel < 0 && SG(c, i) && EL(c, i); }
+static int elig_into(int c, int i) { return C[c].sel >= 0 ? (i == C[c].sel || (C[c].psel && SG(c, i) && !ISLAB(c, i))) : EL(c, i); }
+static int elig_from(int c, int i) { return C[c].sel < 0 ? SG(c, i) && EL(c, i) : C[c].psel && SG(c, i) && !ISLAB(c, i); }
 
 /* ---------------- building inference results */
 static char NSG[4096]; static int NAT[4096]; static int NN;
@@ -1560,6 +1561,7 @@ static void sat_update(void) {
    but one of its literals (predicate literals only) gives that literal as a unit; written as a chain of
    binary resolution steps, so the checker checks each. A new unit tries again the clauses it can resolve with. */
 static int URR; static long URRN, URRBUD;
+static int INITFIRST; static int *INITLIST; static long NINITQ, CINITQ, INITQ;   /* --initfirst: every input clause is picked before any derived one (E's prefer_initial_clauses) */
 static ivec *URL; static int URLCAP;   /* per predicate * 2 + sign: active clauses with such a literal */
 static void urr_rec(int cur, int k) {
     if (REFUTED >= 0 || HALT || URRBUD <= 0) return;
@@ -1620,6 +1622,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--prec") && i + 1 < argc) { const char *m = argv[++i]; PRECF = !strcmp(m, "f"); if (strchr("orF", m[0]) && m[0]) PRECM = m[0]; }
         else if (!strcmp(argv[i], "--lpo")) LPO = 1;
         else if (!strcmp(argv[i], "--unfold")) UNFOLD = 1;
+        else if (!strcmp(argv[i], "--psel")) PSEL = 1;
+        else if (!strcmp(argv[i], "--initfirst")) INITFIRST = 1;
         else if (!strcmp(argv[i], "--nwc") && i + 1 < argc) NWC = atof(argv[++i]);
         else if (!strcmp(argv[i], "--lrs")) LRS = 1;
         else if (!strcmp(argv[i], "--urr")) URR = 1;
@@ -1687,6 +1691,7 @@ int main(int argc, char **argv) {
         int c = INPUTS[i]; if (C[c].n == 0) { REFUTED = c; break; }
         int s = simplify(c); if (s < 0) continue; if (C[s].n == 0) { REFUTED = s; break; }
         C[s].st = 1; KEPT++; push_passive(s);
+        if (INITFIRST) { GROW(INITLIST, NINITQ, CINITQ); INITLIST[NINITQ++] = s; }
     }
     long pick = 0; int timeout = 0; DEADLINE = t0 + limit;
     double lrs_next = limit * 0.1, lrs_t = 0; long lrs_g = 0;
@@ -1701,8 +1706,10 @@ int main(int argc, char **argv) {
         }
         if (MODEL_DIRTY) { sat_update(); if (REFUTED >= 0) break; }
         if (KEPT > MAXKEPT || GIVEN >= MAXGIVEN) { timeout = 1; break; }
-        int g;
-        if (NEQ) {   /* the parts of the definition in turn, each its ratio times */
+        int g = -1;
+        while (INITFIRST && INITQ < NINITQ && g < 0) { int q = INITLIST[INITQ++]; if (C[q].st == 1) g = q; }
+        if (g >= 0) {}
+        else if (NEQ) {   /* the parts of the definition in turn, each its ratio times */
             int tot = 0; for (int k = 0; k < NEQ; k++) tot += EQS[k].ratio;
             long ph = pick++ % tot; int k = 0; while (ph >= EQS[k].ratio) { ph -= EQS[k].ratio; k++; }
             EQK = k; g = hpop(EH[k], &NEH[k], lesse);
