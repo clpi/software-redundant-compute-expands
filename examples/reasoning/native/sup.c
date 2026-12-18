@@ -1417,9 +1417,12 @@ static void tgt_apply(void) {
 /* ---------------- --unfold: equational definitions unfolded before search, as E's preprocessing does. A unit
    f(X1..Xn) = t (n >= 1, the Xi distinct, f not in t, t's variables among the Xi, t at most 20 heavier in E's
    standard weight) rewrites every other input clause, left to right, as superposition steps, and then leaves
-   the clause set; the next definition is looked for in what is left. */
+   the clause set; the next definition is looked for in what is left. A step that would make a literal heavier
+   than twice its input weight plus 2000 puts the definition back and ends unfolding. */
 static int UNFOLD; static long UNFOLDN;
-static int std_w(int t) { if (ISVAR(t)) return 1; int w = 2; for (int i = 0; i < T[t].n; i++) w += std_w(ARG(t, i)); return w; }
+/* E's standard weight of t (2 per function symbol, 1 per variable), but stopping once it passes cap, so a shared
+   term that is exponentially large as a tree costs at most cap steps */
+static int std_w_cap(int t, int cap) { if (ISVAR(t)) return 1; int w = 2; for (int i = 0; i < T[t].n && w <= cap; i++) w += std_w_cap(ARG(t, i), cap - w); return w; }
 static int has_sym(int t, int f) { if (ISVAR(t)) return 0; if (T[t].f == f) return 1; if (T[t].gr && T[t].n == 0) return 0; for (int i = 0; i < T[t].n; i++) if (has_sym(ARG(t, i), f)) return 1; return 0; }
 /* whether a shared term holds f, cached per term for the definition at hand (HFSTAMP), so a term that
    unfolding makes exponentially large as a tree is still walked once as a graph */
@@ -1443,10 +1446,12 @@ static int def_side(int c) {   /* the side of unit c that is f(distinct variable
         int l = ARG(AT(c, 0), d), r = ARG(AT(c, 0), 1 - d);
         if (ISVAR(l) || T[l].n == 0 || T[l].f == EQ) continue;
         int ok = 1; for (int i = 0; i < T[l].n && ok; i++) { int x = ARG(l, i); if (!ISVAR(x)) ok = 0; for (int j = 0; j < i && ok; j++) if (ARG(l, j) == x) ok = 0; }
-        if (!ok || has_sym(r, T[l].f)) continue;
+        /* weight first, with a cap, so the walks below see a tree of at most cap nodes */
+        if (!ok || std_w_cap(r, 2 + T[l].n + 21) - (2 + T[l].n) > 20) continue;
+        if (has_sym(r, T[l].f)) continue;
         int *vv, nv; if (!T[r].gr && !ISVAR(r)) { vvec(r, &vv, &nv); for (int q = 0; q < nv && ok; q++) { int x = mkvar(vv[2 * q]), in = 0; for (int i = 0; i < T[l].n; i++) if (ARG(l, i) == x) in = 1; ok = in; } }
         else if (ISVAR(r)) { int in = 0; for (int i = 0; i < T[l].n; i++) if (ARG(l, i) == r) in = 1; ok = in; }
-        if (!ok || std_w(r) - std_w(l) > 20) continue;
+        if (!ok) continue;
         return d;
     }
     return -1;
@@ -1467,7 +1472,11 @@ static void unfold_apply(void) {
                     int t = sub_at(AT(c, k), path, len), m = NTR;
                     if (!match(l, t)) { undo_to(m); break; }
                     int rr = minst(r); undo_to(m);
-                    NN = 0; for (int j = 0; j < C[c].n; j++) push_lit(SG(c, j), j == k ? put_at(AT(c, j), path, len, rr) : AT(c, j));
+                    /* a definition that repeats a variable can double a term at each step: past the cap the
+                       definition goes back into the clause set and unfolding stops, so nothing is lost */
+                    int na = put_at(AT(c, k), path, len, rr), cap = 2 * std_w_cap(AT(c, k), 1 << 20) + 2000;
+                    if (std_w_cap(na, cap) > cap) { INPUTS[i] = c; INPUTS[NINPUTS++] = dc; UNFOLDN--; return; }
+                    NN = 0; for (int j = 0; j < C[c].n; j++) push_lit(SG(c, j), j == k ? na : AT(c, j));
                     int nc = finish_keep(R_SUP, dc, c, 0, k, side, 0, path, len, C[c].nv); if (nc < 0) break; GENERATED--;
                     if (C[nc].n != C[c].n) { c = nc; k = -1; break; }   /* a literal merged: start the clause over */
                     c = nc;

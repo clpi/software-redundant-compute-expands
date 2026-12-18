@@ -235,6 +235,20 @@ def main():
     t0 = time.time()
     subprocess.run([exe, p, "--root", tmp, "--limit", "0.5", "--unfold"], capture_output=True, text=True, timeout=60)
     report("unfold_duplicating_definition_on_time", time.time() - t0 < 2, f"{time.time() - t0:.2f} s")
+    # a second definition whose right side unfolding the first makes exponentially large as a tree:
+    # checking it as a definition walks at most a few nodes
+    p = os.path.join(tmp, "unfold_dup2.p")
+    nest = "X"
+    for _ in range(30):
+        nest = f"f({nest})"
+    open(p, "w").write(f"cnf(d, axiom, f(X) = g(X,X)).\ncnf(k, axiom, k(X) = h({nest})).\n"
+                       "cnf(g, negated_conjecture, p(k(a))).\ncnf(h, axiom, ~q(a)).\n")
+    t0 = time.time()
+    try:
+        subprocess.run([exe, p, "--root", tmp, "--limit", "0.5", "--unfold"], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        pass
+    report("unfold_second_definition_on_time", time.time() - t0 < 2, f"{time.time() - t0:.2f} s")
     # goal definitions over variables (--tgt 2): sF(X) = f(X, g(X)) is a fundef step with an argument
     p = os.path.join(tmp, "tgt2.p")
     open(p, "w").write("cnf(a1, axiom, f(X, g(X)) = h(X)).\ncnf(a2, axiom, h(a) = b).\n"
