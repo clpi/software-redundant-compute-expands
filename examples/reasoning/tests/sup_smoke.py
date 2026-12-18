@@ -219,6 +219,59 @@ def main():
     rows = [json.loads(x) for x in open(lib)] if os.path.exists(lib) else []
     bad = [r for r in rows if any(st.get("rule") in ("define", "comp", "splitdef", "split") for st in r["proof"])]
     report("extract_skips_definitions", good and not bad, f"{len(rows)} lemmas, {len(bad)} with definitions")
+    # definitions unfolded before search (--unfold, E's eqdef): f(X) = t rewrites the other clauses and leaves
+    p = os.path.join(tmp, "unfold.p")
+    open(p, "w").write("cnf(d, axiom, sq(X) = mult(X,X)).\ncnf(a, axiom, mult(X,X) = e).\n"
+                       "cnf(g, negated_conjecture, sq(f(a)) != e).\n")
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--unfold"], capture_output=True, text=True).stdout
+    good, note = prove(p, ["--unfold"])
+    report("unfold_definition_checks", good and "unfolded 1" in out, note)
+    # a definition that duplicates its argument, nested 30 deep: unfolding walks shared terms once and stops at the limit
+    p = os.path.join(tmp, "unfold_dup.p")
+    nest = "a"
+    for _ in range(30):
+        nest = f"f({nest})"
+    open(p, "w").write(f"cnf(d, axiom, f(X) = g(X,X)).\ncnf(g, negated_conjecture, p({nest})).\ncnf(h, axiom, ~q(a)).\n")
+    t0 = time.time()
+    subprocess.run([exe, p, "--root", tmp, "--limit", "0.5", "--unfold"], capture_output=True, text=True, timeout=60)
+    report("unfold_duplicating_definition_on_time", time.time() - t0 < 2, f"{time.time() - t0:.2f} s")
+    # a second definition whose right side unfolding the first makes exponentially large as a tree:
+    # checking it as a definition walks at most a few nodes
+    p = os.path.join(tmp, "unfold_dup2.p")
+    nest = "X"
+    for _ in range(30):
+        nest = f"f({nest})"
+    open(p, "w").write(f"cnf(d, axiom, f(X) = g(X,X)).\ncnf(k, axiom, k(X) = h({nest})).\n"
+                       "cnf(g, negated_conjecture, p(k(a))).\ncnf(h, axiom, ~q(a)).\n")
+    t0 = time.time()
+    try:
+        subprocess.run([exe, p, "--root", tmp, "--limit", "0.5", "--unfold"], capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        pass
+    report("unfold_second_definition_on_time", time.time() - t0 < 2, f"{time.time() - t0:.2f} s")
+    # goal definitions over variables (--tgt 2): sF(X) = f(X, g(X)) is a fundef step with an argument
+    p = os.path.join(tmp, "tgt2.p")
+    open(p, "w").write("cnf(a1, axiom, f(X, g(X)) = h(X)).\ncnf(a2, axiom, h(a) = b).\n"
+                       "cnf(g1, negated_conjecture, f(Y, g(Y)) != b).\n")
+    good, note = prove(p, ["--tgt", "2"])
+    steps = []
+    if good:
+        with open(p + ".json") as fh:
+            steps = json.load(fh)
+    report("goal_definition_over_variables", good and any(st.get("rule") == "fundef" and len(st["lits"][0][1][1]) > 1 for st in steps), note)
+    # the other new options each still refute the group problem with a proof that checks
+    for extra in (["--lpo"], ["--prec", "o"], ["--prec", "r"], ["--prec", "F"], ["--nwc", "3"], ["--lrs"], ["--urr"],
+                  ["--kbow", "2", "--prec", "f"], ["--psel", "--sel", "5", "--heur", "e"], ["--initfirst", "--heur", "e"]):
+        q = os.path.join(tmp, "bg_" + "_".join(x.strip("-") for x in extra) + ".p")
+        open(q, "w").write(PROBLEMS["boolean_group"])
+        good, note = prove(q, extra)
+        report("option " + " ".join(extra), good, note)
+    # unit-resulting resolution: q(a) from p(a), r(a) and ~p(X) | ~r(X) | q(X) in one chain of resolutions
+    p = os.path.join(tmp, "urr.p")
+    open(p, "w").write("cnf(c, axiom, ~p(X) | ~r(X) | q(X)).\ncnf(u1, axiom, p(a)).\ncnf(u2, axiom, r(a)).\n"
+                       "cnf(g, negated_conjecture, ~q(a)).\n")
+    good, note = prove(p, ["--urr"])
+    report("unit_resulting_resolution_checks", good, note)
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
 
