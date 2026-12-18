@@ -160,12 +160,14 @@ def learn(orc, seed, seeds, fam=None):
         out = [ans[s] for s in S]
         dfa = {"init": 0, "out": out, "trans": trans}
         cex, nt = conformance(orc, dfa, S, E, rng, seeds)
+        w_extra = conformance.extra
         tests_run += nt
         if cex is None and fam is not None:
             _, cex = family_mismatches(dfa, fam[0], fam[1])
             tests_run += len(fam[0])
         if cex is None:
             return dfa, {"states": n, "suffixes": len(E), "rounds": rounds, "tests": tests_run,
+                         "w_method_extra_states": w_extra,
                          "classes": len(byte_classes(dfa))}
         for k in range(len(cex) + 1):
             suf = cex[k:]
@@ -192,10 +194,12 @@ def conformance(orc, dfa, S, E, rng, seeds, n_random=40000, budget=1500000):
     reps = [c[0] for c in byte_classes(dfa)]
     sig = list(range(SIGMA))
     layers = [[()], [(a,) for a in sig]]
+    extra = 0  # extra source states the W-method layers that ran cover (under the byte-class premise)
     if len(S) * len(E) * SIGMA * len(reps) <= budget:
-        layers.append([(a, b) for a in sig for b in reps])
-    if len(S) * len(E) * len(reps) ** 3 <= budget:
-        layers.append([(a, b, c) for a in reps for b in reps for c in reps])
+        layers.append([(a, b) for a in sig for b in reps]); extra = 1
+        if len(S) * len(E) * len(reps) ** 3 <= budget:
+            layers.append([(a, b, c) for a in reps for b in reps for c in reps]); extra = 2
+    conformance.extra = extra
     words = {s + m + e for layer in layers for m in layer for s in S for e in E}
     seedw = [tuple(x.encode()) for x in seeds]
     for w in seedw:
@@ -543,10 +547,11 @@ def main():
                 "family_mismatches": bad, "first": bytes(first).decode() if first else None, "ok": bad > 0})
     res = {"exhaustive_checks": exh,"learned": stats, "orders": summary, "final_store_nodes": ref["store_nodes"],
            "final_canon": ref["canon"], "product_checks": prod_checks, "controls": ctl,
-           "premise": ("bounded: each learned automaton agrees with the compiled Idol predicate on every "
-                       "query and conformance test listed; it is exact if the source language has at most "
-                       "two more states than the learned automaton and does not separate bytes inside a "
-                       "learned class beyond what the random tests reached")}
+           "premise": {nm: ("bounded: agrees with the compiled Idol predicate on every query, conformance test "
+                            "and family word listed; outside its family it is exact only if the source language has "
+                            f"at most {stats[nm]['w_method_extra_states']} more states than the learned automaton "
+                            "and splits no learned byte class beyond what the random tests reached")
+                       for nm in ids}}
     json.dump(res, open(os.path.join(outdir, "automata-summary.json"), "w"), indent=1, sort_keys=True)
     with open(os.path.join(outdir, "automata-steps.jsonl"), "w") as f:
         for s in steps:
@@ -557,11 +562,15 @@ def main():
             names.setdefault(r, []).append(nm)
         cn = [last.canon(q)[0] for q in range(len(last.out))]
         for q in range(len(last.out)):
-            cls = byte_classes({"trans": [last.trans[q]], "out": [0]})
+            ranges = []  # [lo, hi, target]: every byte lo..hi goes to target; the ranges cover 0..255 exactly
+            for a in range(SIGMA):
+                t = cn[last.trans[q][a]]
+                if ranges and ranges[-1][2] == t and ranges[-1][1] == a - 1:
+                    ranges[-1][1] = a
+                else:
+                    ranges.append([a, a, t])
             f.write(json.dumps({"edge": "state", "id": cn[q], "accept": last.out[q], "color": "automaton",
-                                "level": "byte",
-                                "step": [[c[0], c[-1], len(c), cn[last.trans[q][c[0]]]] for c in cls]},
-                               sort_keys=True) + "\n")
+                                "level": "byte", "step": ranges}, sort_keys=True) + "\n")
         unit = {s[0]: s[1] for s in SOURCES}
         for nm in ids:
             f.write(json.dumps({"edge": "denotes", "fn": nm, "unit": unit[nm], "node": cn[last_roots[nm]],

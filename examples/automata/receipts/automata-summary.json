@@ -113,7 +113,8 @@
    "rounds": 4,
    "states": 9,
    "suffixes": 13,
-   "tests": 864380
+   "tests": 864380,
+   "w_method_extra_states": 2
   },
   "b64url": {
    "batches": 19,
@@ -123,17 +124,19 @@
    "rounds": 4,
    "states": 9,
    "suffixes": 13,
-   "tests": 864134
+   "tests": 864134,
+   "w_method_extra_states": 2
   },
   "lda": {
-   "batches": 90,
+   "batches": 88,
    "classes": 11,
    "harness_sha256": "355d1461170972b2c548163944734e0276d0473b375b6c253b820d3371a5bc93",
-   "queries": 6920853,
+   "queries": 6543129,
    "rounds": 14,
    "states": 33,
-   "suffixes": 85,
-   "tests": 16656137
+   "suffixes": 87,
+   "tests": 16234361,
+   "w_method_extra_states": 0
   },
   "lti": {
    "batches": 29,
@@ -143,7 +146,8 @@
    "rounds": 3,
    "states": 13,
    "suffixes": 14,
-   "tests": 2769445
+   "tests": 2769445,
+   "w_method_extra_states": 2
   },
   "run10": {
    "batches": 9,
@@ -153,7 +157,8 @@
    "rounds": 2,
    "states": 3,
    "suffixes": 3,
-   "tests": 646358
+   "tests": 646358,
+   "w_method_extra_states": 2
   },
   "run16": {
    "batches": 9,
@@ -163,7 +168,8 @@
    "rounds": 2,
    "states": 3,
    "suffixes": 3,
-   "tests": 646279
+   "tests": 646279,
+   "w_method_extra_states": 2
   },
   "run2": {
    "batches": 9,
@@ -173,7 +179,8 @@
    "rounds": 2,
    "states": 3,
    "suffixes": 3,
-   "tests": 646120
+   "tests": 646120,
+   "w_method_extra_states": 2
   },
   "run8": {
    "batches": 9,
@@ -183,7 +190,8 @@
    "rounds": 2,
    "states": 3,
    "suffixes": 3,
-   "tests": 646438
+   "tests": 646438,
+   "w_method_extra_states": 2
   }
  },
  "orders": {
@@ -468,7 +476,16 @@
    }
   }
  },
- "premise": "bounded: each learned automaton agrees with the compiled Idol predicate on every query and conformance test listed; it is exact if the source language has at most two more states than the learned automaton and does not separate bytes inside a learned class beyond what the random tests reached",
+ "premise": {
+  "b64std": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "b64url": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "lda": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 0 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "lti": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run10": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run16": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run2": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached",
+  "run8": "bounded: agrees with the compiled Idol predicate on every query, conformance test and family word listed; outside its family it is exact only if the source language has at most 2 more states than the learned automaton and splits no learned byte class beyond what the random tests reached"
+ },
  "product_checks": [
   {
    "mismatches": 0,

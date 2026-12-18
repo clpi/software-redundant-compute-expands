@@ -72,11 +72,28 @@ for r in recs:
     if r["edge"] == "product":
         assert all(x in ids for x in r["of"])
     if r["edge"] == "state":
-        assert all(s[3] in ids for s in r["step"])
+        st = r["step"]
+        assert all(s[2] in ids for s in st)
+        assert st[0][0] == 0 and st[-1][1] == 255 and all(a[1] + 1 == b[0] for a, b in zip(st, st[1:])), "ranges must cover 0..255"
 auto = {r["fn"] for r in recs if r["edge"] == "denotes" and r["color"].startswith("automaton")}
 circ = {r["fn"].split(":")[1] for r in recs if r["edge"] == "denotes" and r["fn"].startswith("auto:")}
 assert auto == circ, (auto, circ)
-print(f"one log: {len(recs)} records, every reference resolves, {len(auto)} automata on both faces")
+# the automata face is lossless: rebuild each learned automaton from the log and compare
+learned = json.load(open(sys.argv[1].rsplit("/", 1)[0] + "/learned.json"))
+trans = {r["id"]: (r["accept"], [t for lo, hi, t in r["step"] for _ in range(lo, hi + 1)])
+         for r in recs if r["edge"] == "state"}
+root = {r["fn"]: r["node"] for r in recs if r["edge"] == "denotes" and r["color"].startswith("automaton")}
+for nm, d in learned.items():
+    num, q = {}, [(root[nm], 0)]
+    seen = {root[nm]: 0}; order = [root[nm]]; i = 0
+    while i < len(order):
+        x = order[i]; i += 1
+        for t in trans[x][1]:
+            if t not in seen:
+                seen[t] = len(order); order.append(t)
+    assert [trans[x][0] for x in order] == d["out"], nm
+    assert [[seen[t] for t in trans[x][1]] for x in order] == d["trans"], nm
+print(f"one log: {len(recs)} records, every reference resolves, {len(auto)} automata on both faces, each rebuilt exactly from the log")
 PY
 
 (cd "$OUT" && find . -type f ! -name SHA256SUMS.txt | sort | xargs sha256sum > SHA256SUMS.txt)
