@@ -1394,6 +1394,59 @@ static void tgt_apply(void) {
     for (long t = 0; t < CTGT; t++) if (TGTDEF[t] >= 0) { GROW(INPUTS, NINPUTS, CINPUTS); INPUTS[NINPUTS++] = TGTDEF[t]; }
 }
 
+/* ---------------- --unfold: equational definitions unfolded before search, as E's preprocessing does. A unit
+   f(X1..Xn) = t (n >= 1, the Xi distinct, f not in t, t's variables among the Xi, t at most 20 heavier in E's
+   standard weight) rewrites every other input clause, left to right, as superposition steps, and then leaves
+   the clause set; the next definition is looked for in what is left. */
+static int UNFOLD; static long UNFOLDN;
+static int std_w(int t) { if (ISVAR(t)) return 1; int w = 2; for (int i = 0; i < T[t].n; i++) w += std_w(ARG(t, i)); return w; }
+static int has_sym(int t, int f) { if (ISVAR(t)) return 0; if (T[t].f == f) return 1; if (T[t].gr && T[t].n == 0) return 0; for (int i = 0; i < T[t].n; i++) if (has_sym(ARG(t, i), f)) return 1; return 0; }
+static int find_sym(int t, int f, int *path, int depth) {   /* an occurrence of f in t, innermost first: its depth, or -1 */
+    if (ISVAR(t) || depth >= 250) return -1;
+    for (int i = 0; i < T[t].n; i++) { path[depth] = i; int r = find_sym(ARG(t, i), f, path, depth + 1); if (r >= 0) return r; }
+    return T[t].f == f ? depth : -1;
+}
+static int def_side(int c) {   /* the side of unit c that is f(distinct variables) defined by the other side, or -1 */
+    if (C[c].n != 1 || !SG(c, 0) || !ISEQ(AT(c, 0))) return -1;
+    for (int d = 0; d < 2; d++) {
+        int l = ARG(AT(c, 0), d), r = ARG(AT(c, 0), 1 - d);
+        if (ISVAR(l) || T[l].n == 0 || T[l].f == EQ) continue;
+        int ok = 1; for (int i = 0; i < T[l].n && ok; i++) { int x = ARG(l, i); if (!ISVAR(x)) ok = 0; for (int j = 0; j < i && ok; j++) if (ARG(l, j) == x) ok = 0; }
+        if (!ok || has_sym(r, T[l].f)) continue;
+        int *vv, nv; if (!T[r].gr && !ISVAR(r)) { vvec(r, &vv, &nv); for (int q = 0; q < nv && ok; q++) { int x = mkvar(vv[2 * q]), in = 0; for (int i = 0; i < T[l].n; i++) if (ARG(l, i) == x) in = 1; ok = in; } }
+        else if (ISVAR(r)) { int in = 0; for (int i = 0; i < T[l].n; i++) if (ARG(l, i) == r) in = 1; ok = in; }
+        if (!ok || std_w(r) - std_w(l) > 20) continue;
+        return d;
+    }
+    return -1;
+}
+static void unfold_apply(void) {
+    for (int round = 0; round < 1000; round++) {
+        long di = -1; int side = -1;
+        for (long i = 0; i < NINPUTS && di < 0; i++) { int c = INPUTS[i]; if (C[c].goal) continue; int d = def_side(c); if (d >= 0) { di = i; side = d; } }
+        if (di < 0) return;
+        int dc = INPUTS[di], l = ARG(AT(dc, 0), side), r = ARG(AT(dc, 0), 1 - side), f = T[l].f;
+        INPUTS[di] = INPUTS[--NINPUTS]; UNFOLDN++;
+        for (long i = 0; i < NINPUTS; i++) {
+            int c = INPUTS[i], path[256];
+            for (int k = 0; k < C[c].n; k++) {
+                for (int guard = 0; guard < 100000; guard++) {
+                    int len = find_sym(AT(c, k), f, path, 0); if (len < 0) break;
+                    int t = sub_at(AT(c, k), path, len), m = NTR;
+                    if (!match(l, t)) { undo_to(m); break; }
+                    int rr = minst(r); undo_to(m);
+                    NN = 0; for (int j = 0; j < C[c].n; j++) push_lit(SG(c, j), j == k ? put_at(AT(c, j), path, len, rr) : AT(c, j));
+                    int nc = finish_keep(R_SUP, dc, c, 0, k, side, 0, path, len, C[c].nv); if (nc < 0) break; GENERATED--;
+                    if (C[nc].n != C[c].n) { c = nc; k = -1; break; }   /* a literal merged: start the clause over */
+                    c = nc;
+                }
+                if (k < 0) { k = -1; continue; }
+            }
+            INPUTS[i] = c;
+        }
+    }
+}
+
 /* the name literal for a part (sg/at, n literals, nv variables): 2*v+1 for P, 2*v for ~P (the complement
    of a ground unit already named) */
 static int part_name(int n, const char *sg, const int *at, int nv) {
@@ -1566,6 +1619,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--tgt")) { TGT = 1; if (i + 1 < argc && !strcmp(argv[i + 1], "2")) { TGT = 2; i++; } }
         else if (!strcmp(argv[i], "--prec") && i + 1 < argc) { const char *m = argv[++i]; PRECF = !strcmp(m, "f"); if (strchr("orF", m[0]) && m[0]) PRECM = m[0]; }
         else if (!strcmp(argv[i], "--lpo")) LPO = 1;
+        else if (!strcmp(argv[i], "--unfold")) UNFOLD = 1;
         else if (!strcmp(argv[i], "--nwc") && i + 1 < argc) NWC = atof(argv[++i]);
         else if (!strcmp(argv[i], "--lrs")) LRS = 1;
         else if (!strcmp(argv[i], "--urr")) URR = 1;
@@ -1578,7 +1632,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--heur") && i + 1 < argc) { const char *h = argv[++i];
             if (!strcmp(h, "e")) h = "(1.ConjectureRelativeSymbolWeight(SimulateSOS,0.5,100,100,100,100,1.5,1.5,1),4.ConjectureRelativeSymbolWeight(ConstPrio,0.1,100,100,100,100,1.5,1.5,1.5),1.FIFOWeight(PreferProcessed),1.ConjectureRelativeSymbolWeight(PreferNonGoals,0.5,100,100,100,100,1.5,1.5,1),4.Refinedweight(SimulateSOS,3,2,2,1.5,2))";
             if (!eq_parse(h)) { fprintf(stderr, "bad --heur\n"); return 2; } }
-        else if (!strcmp(argv[i], "--kbow")) KBOW = 1;
+        else if (!strcmp(argv[i], "--kbow")) { KBOW = 1; if (i + 1 < argc && !strcmp(argv[i + 1], "2")) { KBOW = 2; i++; } }
         else if (!strcmp(argv[i], "--novarsup")) VARSUP = 0;
         else if (!strcmp(argv[i], "--noirr")) IRRON = 0;
         else if (!strcmp(argv[i], "--nobrefl")) BREFL = 0;
@@ -1593,6 +1647,7 @@ int main(int argc, char **argv) {
     double t0 = now_s(); DEADLINE = t0 + limit;
     parse_file(prob, root, NULL, -1, 0);
     if (BAD) { printf("%% SZS status Inappropriate (%s)\n", WHY); return 0; }
+    if (UNFOLD) unfold_apply();
     if (TGT) tgt_apply();
     long nprob = NINPUTS;
     if (LIBPATH) load_lemmas(LIBPATH);
@@ -1619,6 +1674,10 @@ int main(int argc, char **argv) {
         int *ord = xmalloc(NSY * sizeof(int)), no = 0;
         for (int f = 0; f < NSY; f++) if (f != EQ && SY[f].nm < 0 && !SY[f].tg) ord[no++] = f;
         for (int i = 1; i < no; i++) { int x = ord[i], j = i; while (j > 0 && SY[ord[j - 1]].freq < SY[x].freq) { ord[j] = ord[j - 1]; j--; } ord[j] = x; }
+        if (KBOW == 2) {   /* E's invfreqrank exactly: the most frequent symbols weigh 1, and each rarer frequency one more; constants 1 (to_const_weight 1) */
+            int w = 0, fq = -1;
+            for (int r = 0; r < no; r++) { if (SY[ord[r]].freq != fq) { fq = SY[ord[r]].freq; w++; } SY[ord[r]].kw = SY[ord[r]].arity == 0 ? 1 : w; }
+        } else
         for (int r = 0; r < no; r++) SY[ord[r]].kw = 1 + (no > 1 ? (r * 3) / (no - 1) : 0);
         free(ord);
         for (int t = 0; t < NT; t++) { if (ISVAR(t)) continue; int w = SY[T[t].f].kw; for (int i = 0; i < T[t].n; i++) w = satadd(w, T[ARG(t, i)].w); T[t].w = w; }
@@ -1695,9 +1754,9 @@ int main(int argc, char **argv) {
     }
     if (REFUTED >= 0) {
         long n = write_proof(out, REFUTED);
-        printf("%% SZS status Unsatisfiable\n%% engine sup\n%% lemmas_loaded %d\n", NLEM); printf("%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld splits %ld names %d sat %ld lrsdrop %ld urr %ld\n", secs, GIVEN, KEPT, GENERATED, n, NSPLITS, NNM, NSATCALLS, LRSDROP, URRN);
+        printf("%% SZS status Unsatisfiable\n%% engine sup\n%% lemmas_loaded %d\n", NLEM); printf("%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld splits %ld names %d sat %ld lrsdrop %ld urr %ld unfolded %ld\n", secs, GIVEN, KEPT, GENERATED, n, NSPLITS, NNM, NSATCALLS, LRSDROP, URRN, UNFOLDN);
     } else {
-        printf("%% SZS status %s\n%% secs %.4f given %ld kept %ld generated %ld splits %ld names %d sat %ld satbudget %ld frozen %ld lrsdrop %ld urr %ld\n", timeout ? "Timeout" : "GaveUp", secs, GIVEN, KEPT, GENERATED, NSPLITS, NNM, NSATCALLS, NSATBUDGET, NFROZ, LRSDROP, URRN);
+        printf("%% SZS status %s\n%% secs %.4f given %ld kept %ld generated %ld splits %ld names %d sat %ld satbudget %ld frozen %ld lrsdrop %ld urr %ld unfolded %ld\n", timeout ? "Timeout" : "GaveUp", secs, GIVEN, KEPT, GENERATED, NSPLITS, NNM, NSATCALLS, NSATBUDGET, NFROZ, LRSDROP, URRN, UNFOLDN);
     }
     return 0;
 }
