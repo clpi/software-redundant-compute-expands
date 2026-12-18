@@ -348,8 +348,52 @@ of the rerun checked. One problem (SWV424-1.050) overran the outer wall-clock li
 unsolved. The gap is now 10 to E (20 on test6) and 23 to Vampire (32). Hashes and logs in
 `reasoning/receipts-sup-v18`.
 
+### Definition unfolding, E's exact settings and Vampire's options (union v18)
+
+On a ring problem (RNG019-6) that E and Vampire both solve in 0.01 s and none of sup's 71 strategies
+solved in 4 s, E's proof starts by unfolding `associator(X,Y,Z) = ...`: E replaces every equational
+definition `f(X1..Xn) = t` (the Xi distinct, f not in t, t at most 20 heavier) by its right side before it
+searches, and sup did not. Now:
+
+- `--unfold` does the same, each replacement written as a superposition step from the definition, so
+  `check_gen.py` checks it as any other step. 152 of the 600 development problems have such definitions.
+  RNG019-6 now takes 0.04 s.
+- `--kbow 2` gives symbols E's exact `invfreqrank` weights (the most frequent symbols weigh 1, each rarer
+  frequency one more, constants 1); `--kbow` stays the earlier 1-to-4 version. `--psel` is E's P-selection
+  (with SelectComplex's last branch, every positive literal is selected too), `--initfirst` is E's
+  `prefer_initial_clauses`.
+- From Vampire's options, found by switching them off one at a time on the problems only Vampire solved:
+  `--tgt 2` (goal definitions over variables: a goal subterm with variables gets `sF(X1..Xk)`, the new
+  symbols lowest in the precedence, so `t -> sF(..)` orients), `--lpo` (a memoized lexicographic path
+  order in place of KBO), `--prec o|r|F` (first occurrence, reverse arity, more frequent greater),
+  `--nwc X` (clauses not derived from the goal weigh X times as much), `--lrs` (from a tenth of the time
+  on, a new clause no queue would reach before the limit is dropped) and `--urr` (unit-resulting
+  resolution, as a chain of binary resolution steps).
+
+With every new option off, sup searches exactly as before (same given, kept and generated counts on 40
+development problems for three strategies). `tests/sup_smoke.py` has a case for each new option; every
+proof checks (38 cases).
+
+33 new strategies were measured at 4 s on the 189 development problems the earlier schedule missed
+(two of them, the strongest old strategy with `--unfold` and E's own setting with `--unfold --kbow 2
+--prec f`, on all 600: 348 and 334). All 104 strategies together solve 458 of the 600 (431 before), every
+proof checked and none rejected. The schedule is rebuilt from all of them: fitted on one half, it solves
+206 and 198 on the other halves, against 196 and 196 for the earlier strategies. End to end on the same
+machine at 10 s: 422 of 600, against 407 for the earlier schedule (17 gained, 2 lost).
+
+| sealed set | sup schedule | E 3.5.12 --auto | Vampire casc | all three | sup, neither other |
+|---|---|---|---|---|---|
+| `bench/test8.txt`, 300 (seed 20261218), unfolding and the 104-strategy schedule | 205 | 220 | 227 | 244 | 2 (LAT255-1, LCL250-10) |
+
+Every one of the 205 proofs checked. The earlier schedule, run once on the same set afterwards for
+comparison, solves 201 (10 gained, 6 lost). sup is still behind E (by 15 on this set) and Vampire (by 22).
+What E still does that sup does not: several of its clause weight functions (ConjectureTermPrefixWeight,
+RelevanceLevelWeight2, StaggeredWeight, SymbolTypeweight) weigh like Refinedweight in sup, and those
+appear in E's settings for the logic calculi (LCL) it solves quickly. Hashes, logs and every strategy's
+measurements in `reasoning/receipts-sup-v19`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt`, `bench/test4.txt`, `bench/test5.txt`, `bench/test6.txt`, `bench/test7.txt`).
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test8.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
