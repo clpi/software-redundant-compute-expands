@@ -1,0 +1,3 @@
+2602 executed wrappers; 1300 paired main cases
+opposite, same, shifted credits: [(0, 0, 1), (0, 0, 2), (0, 0, 2)]
+4096 weight checks; missing refusal witnesses 256, 257; reversed order detected

@@ -1,0 +1,5 @@
+690 policies, 425040 pointwise decisions, 924 actual VM observations
+Independent(caps=(0, 0, 0)) least ((0, 0, 1), (-1, -1, 0)) excluded [((2,), 0)]
+Weighted(weights=(1, 1, 1), cap=0) least (0, -1) excluded []
+Weighted(weights=(1, 1, 2), cap=0) least (1, 0) excluded [(('weighted-cost',), 0)]
+omitted refusal [(('semantic-disagreement',), 257), (('semantic-disagreement',), 256)]

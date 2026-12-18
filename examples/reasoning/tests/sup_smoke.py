@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""native/sup.c, the general-clause prover: builds it, proves small problems that need equality,
+factoring and non-Horn clauses, and has check_gen.py check every proof. Then the theory-lemma loop:
+saturate the group axioms alone, harvest the lemmas with their proofs, and prove a problem with them,
+the lemma proofs checked again inside the proof.
+
+usage: sup_smoke.py      one line per case and "N passed" at the end; exit 1 on any failure
+"""
+import json
+import os
+import time
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REASON = os.path.dirname(HERE)
+
+PROBLEMS = {
+    # needs paramodulation into a non-unit clause and factoring
+    "eq_nonhorn": """
+cnf(a1, axiom, f(a) = b).
+cnf(a2, axiom, p(f(a)) | p(f(a))).
+cnf(a3, axiom, ~p(b) | q(X)).
+cnf(a4, axiom, ~q(c)).
+""",
+    # two-literal case analysis: q(X) or r(X), each refuted
+    "cases": """
+cnf(b1, axiom, q(X) | r(X)).
+cnf(b2, axiom, ~q(Y) | s(Y)).
+cnf(b3, axiom, ~r(Z) | s(Z)).
+cnf(b4, axiom, ~s(a)).
+""",
+    # a group: x * x = e for all x makes the group commutative
+    "boolean_group": """
+cnf(g1, axiom, mult(e, X) = X).
+cnf(g2, axiom, mult(inv(X), X) = e).
+cnf(g3, axiom, mult(mult(X, Y), Z) = mult(X, mult(Y, Z))).
+cnf(g4, axiom, mult(X, X) = e).
+cnf(g5, negated_conjecture, mult(a, b) != mult(b, a)).
+""",
+}
+
+AXIOMS = """
+cnf(left_identity, axiom, multiply(identity, X) = X).
+cnf(left_inverse, axiom, multiply(inverse(X), X) = identity).
+cnf(associativity, axiom, multiply(multiply(X, Y), Z) = multiply(X, multiply(Y, Z))).
+"""
+USES_AXIOMS = """
+include('Axioms/G.ax').
+cnf(goal, negated_conjecture, inverse(inverse(multiply(a, b))) != multiply(a, b)).
+"""
+
+
+def main():
+    tmp = tempfile.mkdtemp()
+    exe = os.path.join(tmp, "sup")
+    subprocess.run(["gcc", "-O2", "-o", exe, os.path.join(REASON, "native", "sup.c"), "-lm"], check=True)
+    ok = fail = 0
+
+    def report(name, good, note=""):
+        nonlocal ok, fail
+        ok += good
+        fail += not good
+        print(f"{'ok  ' if good else 'FAIL'} {name} {note}")
+
+    def prove(path, extra=()):
+        pf = path + ".json"
+        out = subprocess.run([exe, path, "--root", tmp, "--limit", "20", "--proof-json", pf, *extra],
+                             capture_output=True, text=True, timeout=60).stdout
+        if "Unsatisfiable" not in out:
+            return False, out.strip().splitlines()[:1]
+        c = subprocess.run([sys.executable, os.path.join(REASON, "check_gen.py"), path, pf, "--root", tmp],
+                           capture_output=True, text=True, timeout=120)
+        return c.returncode == 0 and "CHECKED" in c.stdout, c.stdout.strip()[-80:]
+
+    for name, text in PROBLEMS.items():
+        p = os.path.join(tmp, name + ".p")
+        open(p, "w").write(text)
+        good, note = prove(p)
+        report(name, good, note)
+
+    # two parts that subsume each other but are not variants must get two names (the checker wants a
+    # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
+    p = os.path.join(tmp, "names.p")
+    open(p, "w").write("cnf(c1, negated_conjecture, p(X,X) | q(X,X) | p(X,Y) | s(Z)).\n"
+                       "cnf(c2, negated_conjecture, p(X,X) | q(X,X) | q(X,Y) | s(Z)).\n"
+                       "cnf(c3, axiom, ~s(a)).\ncnf(c4, axiom, ~p(U,V)).\ncnf(c5, axiom, ~q(U,V)).\n")
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--ratio", "0"], capture_output=True, text=True).stdout
+    report("non_variant_parts_get_own_names", " names 3 " in out, out.strip().splitlines()[-1] if out.strip() else "")
+    good, note = prove(p, ["--ratio", "0"])
+    report("non_variant_parts_proof_checks", good, note)
+
+    # an equation with a variable only on its right is no rewrite rule: rewriting with it would carry that
+    # variable into the rewritten clause under another clause's name (the checker rejected such proofs)
+    p = os.path.join(tmp, "rhsvar.p")
+    open(p, "w").write("cnf(a1, axiom, add(X,n) = add(Y,n)).\ncnf(a2, axiom, q(add(m(Y),n),Y)).\n"
+                       "cnf(g, negated_conjecture, ~q(add(a,n),b)).\n")
+    good, note = prove(p)
+    report("right_only_variable_not_a_rewrite", good, note)
+
+    # a long single axiom superposed into itself (TPTP LAT092-1's): instances are copied as shared terms,
+    # the variable condition of the term order is read from cached counts, and rewriting builds only the
+    # path it changes, so this takes well under a second (it timed out at 10 s before)
+    p = os.path.join(tmp, "lat.p")
+    open(p, "w").write("cnf(ax, axiom, join(meet(join(meet(A,B),meet(B,join(A,B))),C),meet(join(meet(A,join(join(meet(B,D),"
+                       "meet(E,B)),B)),meet(join(meet(B,meet(meet(join(B,D),join(E,B)),B)),meet(F,join(B,meet(meet(join(B,D),"
+                       "join(E,B)),B)))),join(A,join(join(meet(B,D),meet(E,B)),B)))),join(join(meet(A,B),meet(B,join(A,B))),C))) = B).\n"
+                       "cnf(g, negated_conjecture, meet(a,a) != a).\n")
+    pf = p + ".json"
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "8", "--proof-json", pf], capture_output=True, text=True, timeout=60).stdout
+    good = "Unsatisfiable" in out
+    if good:
+        c = subprocess.run([sys.executable, os.path.join(REASON, "check_gen.py"), p, pf, "--root", tmp], capture_output=True, text=True, timeout=300)
+        good = "CHECKED" in c.stdout
+    report("long_self_superposition", good, out.strip().splitlines()[-1] if out.strip() else "")
+    # X = Y with X only on one side: superposition from a variable side (LCL133-1 needed it)
+    p = os.path.join(tmp, "varside.p")
+    open(p, "w").write("cnf(a1, axiom, X = c | p(X)).\ncnf(a2, axiom, ~p(a)).\ncnf(a3, axiom, ~p(b)).\ncnf(g, negated_conjecture, a != b).\n")
+    good, note = prove(p)
+    report("variable_side_superposition", good, note)
+    # the side rule off (--noside: superposition into the smaller side too) still refutes and checks
+    p = os.path.join(tmp, "noside.p")
+    open(p, "w").write(PROBLEMS["boolean_group"])
+    good, note = prove(p, ["--noside"])
+    report("noside_still_checks", good, note)
+    # terms that double in size each step (f(X,X)) stay within the time limit, with E's clause choice too
+    p = os.path.join(tmp, "dbl.p")
+    open(p, "w").write("cnf(a1, axiom, p(a)).\ncnf(a2, axiom, ~p(X) | p(f(X,X))).\ncnf(g, negated_conjecture, ~q(a)).\n")
+    for extra in ([], ["--heur", "e"]):
+        t0 = time.time()
+        subprocess.run([exe, p, "--limit", "2", *extra], capture_output=True, text=True, timeout=60)
+        report("doubling_terms_on_time" + ("_heur_e" if extra else ""), time.time() - t0 < 4, f"{time.time() - t0:.1f} s")
+    # E's clause choice (--heur e, and a definition with other weight functions) and E's literal selections
+    p = os.path.join(tmp, "cd.p")
+    open(p, "w").write("cnf(cd, axiom, ~t(equivalent(X,Y)) | ~t(X) | t(Y)).\n"
+                       "cnf(ax, axiom, t(equivalent(X,equivalent(X,equivalent(equivalent(Y,Z),equivalent(equivalent(Y,U),equivalent(Z,U))))))).\n"
+                       "cnf(g, negated_conjecture, ~t(equivalent(a,equivalent(a,equivalent(equivalent(b,equivalent(c,e)),equivalent(b,equivalent(equivalent(c,f),equivalent(e,f)))))))).\n")
+    good, note = prove(p, ["--heur", "e", "--nosel"])
+    report("e_clause_choice", good, note)
+    defn = "(10.PNRefinedweight(PreferGoals,1,1,1,2,2,2,0.5),10.PNRefinedweight(PreferNonGoals,2,1,1,1,2,2,2),5.OrientLMaxWeight(ConstPrio,2,1,2,1,1),1.FIFOWeight(ConstPrio))"
+    for sel in ("4", "5", "6", "7", "8"):
+        q = os.path.join(tmp, f"bg_sel{sel}.p")
+        open(q, "w").write(PROBLEMS["boolean_group"])
+        good, note = prove(q, ["--heur", defn, "--sel", sel])
+        report(f"e_selection_{sel}", good, note)
+
+    # the schedule hands clauses one strategy proved to the next (SUP_CARRY=1): the final proof still checks
+    sched = os.path.join(tmp, "two.schedule")
+    open(sched, "w").write("0.3\t--nosel --maxgiven 10\n0.7\t--heur e\n")
+    p = os.path.join(tmp, "carry.p")
+    open(p, "w").write(PROBLEMS["boolean_group"])
+    pf = p + ".json"
+    env = dict(os.environ, SUP_CARRY="1", SUP_SCHED=sched, SUP_BIN=exe)
+    out = subprocess.run([os.path.join(REASON, "native", "supsched"), p, "--root", tmp, "--limit", "10", "--proof-json", pf],
+                         capture_output=True, text=True, timeout=60, env=env).stdout
+    good = "Unsatisfiable" in out
+    if good:
+        c = subprocess.run([sys.executable, os.path.join(REASON, "check_gen.py"), p, pf, "--root", tmp], capture_output=True, text=True, timeout=120)
+        good = "CHECKED" in c.stdout and os.path.exists(pf) and '"lemma"' in open(pf).read()   # the second strategy used what the first proved
+    report("schedule_carry_checks", good, out.strip().splitlines()[-1] if out.strip() else "")
+    # Twee's goal transformation: the conjecture's ground subterms get fresh constants by definitions
+    # (checker rule fundef) and the conjecture is folded over them; both problems need the conjecture,
+    # so each proof has to go through the definitions, and it still checks
+    nested = "cnf(n1, axiom, f(a) = b).\ncnf(n2, axiom, g(b) = c).\ncnf(n3, negated_conjecture, g(f(a)) != c).\n"
+    for name, text in (("boolean_group", PROBLEMS["boolean_group"]), ("nested_goal", nested)):
+        p = os.path.join(tmp, "tgt_" + name + ".p")
+        open(p, "w").write(text)
+        good, note = prove(p, ["--tgt"])
+        pf = p + ".json"
+        used = good and os.path.exists(pf) and '"fundef"' in open(pf).read()
+        report("goal_transformation_checks_" + name, good and used, note)
+    # a satisfiable problem: sup never claims a refutation
+    p = os.path.join(tmp, "sat.p")
+    open(p, "w").write("cnf(s1, axiom, p(a)).\ncnf(s2, axiom, ~p(b)).\n")
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "2"], capture_output=True, text=True).stdout
+    report("satisfiable_not_refuted", "Unsatisfiable" not in out)
+
+    # theory lemmas: the axioms alone, saturated; then a problem proved with the harvested lemmas
+    os.makedirs(os.path.join(tmp, "Axioms"), exist_ok=True)
+    open(os.path.join(tmp, "Axioms", "G.ax"), "w").write(AXIOMS)
+    stub = os.path.join(tmp, "theory.p")
+    open(stub, "w").write("include('Axioms/G.ax').\n")
+    hv = os.path.join(tmp, "lemmas.tsv")
+    out = subprocess.run([exe, stub, "--root", tmp, "--limit", "3", "--harvest", hv], capture_output=True,
+                         text=True, timeout=60).stdout
+    lines = open(hv).read().splitlines() if os.path.exists(hv) else []
+    has_invinv = any('["inverse",["inverse","?0"]]' in ln.split("\t")[0] for ln in lines)
+    report("harvest_finds_inverse_inverse", has_invinv, f"{len(lines)} lemmas")
+    p = os.path.join(tmp, "uses.p")
+    open(p, "w").write(USES_AXIOMS)
+    good, note = prove(p, ["--lib", hv])
+    report("proof_with_lemmas_checks", good, note)
+    # a tampered lemma (its clause, commutativity, is not what its proof shows) on a goal that does not
+    # follow (groups need not commute): sup refutes with it, and the check must reject the proof
+    if lines:
+        bad = os.path.join(tmp, "bad.tsv")
+        open(bad, "w").write('[[true,["=",["multiply","?0","?1"],["multiply","?1","?0"]]]]\t'
+                             + lines[0].split("\t", 1)[1] + "\n")
+        q = os.path.join(tmp, "commute.p")
+        open(q, "w").write("include('Axioms/G.ax').\ncnf(goal, negated_conjecture, multiply(a, b) != multiply(b, a)).\n")
+        good, note = prove(q, ["--lib", bad])
+        report("tampered_lemma_rejected", not good, note)
+    # lemmas taken from a checked proof that splits: a definition is no theorem, so no lemma may carry one
+    open(os.path.join(tmp, "Axioms", "S.ax"), "w").write(
+        "cnf(s1, negated_conjecture, p(a) | q(a)).\ncnf(s2, axiom, ~p(a)).\ncnf(s3, axiom, ~q(a) | r(a)).\n")
+    os.makedirs(os.path.join(tmp, "Problems", "S"), exist_ok=True)
+    sp = os.path.join(tmp, "Problems", "S", "S001-1.p")
+    open(sp, "w").write("include('Axioms/S.ax').\ncnf(g, negated_conjecture, ~r(a)).\n")
+    good, note = prove(sp, ["--ratio", "0"])   # goal queue first: the clause splits before units simplify it
+    pdir = os.path.join(tmp, "pdir")
+    os.makedirs(pdir, exist_ok=True)
+    os.replace(sp + ".json", os.path.join(pdir, "Problems_S_S001-1.p.json"))
+    lst = os.path.join(tmp, "list.txt")
+    open(lst, "w").write("Problems/S/S001-1.p\n")
+    lib = os.path.join(tmp, "lib.jsonl")
+    subprocess.run([sys.executable, os.path.join(REASON, "learn", "sup_lib.py"), "extract", tmp, lst, pdir, lib],
+                   capture_output=True, text=True, timeout=60)
+    rows = [json.loads(x) for x in open(lib)] if os.path.exists(lib) else []
+    bad = [r for r in rows if any(st.get("rule") in ("define", "comp", "splitdef", "split") for st in r["proof"])]
+    report("extract_skips_definitions", good and not bad, f"{len(rows)} lemmas, {len(bad)} with definitions")
+    print(f"{ok} passed, {fail} failed")
+    return 1 if fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

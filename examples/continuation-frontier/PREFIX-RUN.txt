@@ -1,0 +1,4 @@
+320 edited roots and 25 old roots matched cold composition; 31360 cold materialized regions
+25 edited roots refused
+2528 changed finite boundaries; 5754 new retained-path nodes (not total allocations)
+pinned CPython receipts unchanged; ordered insertion, cancellation, refusal and attaining witnesses checked

@@ -1,0 +1,241 @@
+{
+ "admitted": [
+  "minimal_explanation(d1-raw-front)",
+  "minimal_explanation(d1-strict-comp00)",
+  "minimal_explanation(d1-strict-comp01)",
+  "minimal_explanation(d1-strict-comp02)",
+  "minimal_explanation(d1-strict-comp03)",
+  "minimal_explanation(d1-strict-comp04)",
+  "minimal_explanation(d1-strict-comp05)",
+  "minimal_explanation(d1-strict-comp06)",
+  "minimal_explanation(d1-strict-comp07)",
+  "minimal_explanation(d1-strict-comp08)",
+  "minimal_explanation(d1-strict-comp09)",
+  "minimal_explanation(d1-strict-comp10)",
+  "minimal_explanation(d1-strict-comp11)",
+  "minimal_explanation(d1-strict-comp12)",
+  "minimal_explanation(d1-strict-comp13)",
+  "minimal_explanation(d1-strict-comp14)",
+  "minimal_explanation(d1-strict-comp15)",
+  "minimal_explanation(d1-strict-comp16)",
+  "minimal_explanation(d1-strict-comp17)",
+  "minimal_explanation(d1-strict-comp18)",
+  "minimal_explanation(d1-strict-comp19)",
+  "minimal_explanation(d1-strict-comp20)",
+  "minimal_explanation(d1-strict-comp21)",
+  "minimal_explanation(d1-strict-comp22)",
+  "minimal_explanation(d1-strict-comp23)",
+  "minimal_explanation(d1-strict-comp24)",
+  "minimal_explanation(d1-strict-comp25)",
+  "minimal_explanation(d1-strict-comp26)",
+  "minimal_explanation(d1-strict-comp27)",
+  "minimal_explanation(d1-strict-comp28)",
+  "minimal_explanation(d0-seed6-core)",
+  "minimal_explanation(d0-seed7-core)",
+  "minimal_explanation(d0-seed8-core)",
+  "minimal_explanation(d0-seed10-core)",
+  "minimal_explanation(d0-seed11-core)",
+  "minimal_explanation(d0-seed12-core)",
+  "cause(srce/monotone-synthesis, env_unset:OPT -> unset:OPT)",
+  "cause(srce/monotone-synthesis, env_unset:IL -> unset:IL)",
+  "repaired(srce/monotone-synthesis, env_unset:IQ -> unset:IQ)",
+  "cause(srce/admission, arg_missing:2 -> nofile:/sha256/sha256.id)",
+  "cause(srce/admission, file_absent:/sha256/sha256.id -> nofile:/sha256/sha256.id)",
+  "repaired(planted/lean-off-path, tool_missing:lean -> notfound:lean)",
+  "repaired(planted/ms-without-IQ, env_unset:IQ -> unset:IQ)",
+  "repaired(planted/gate-script-removed, file_absent:$MONO/theses/redundant-compute-expands/examples/monotone-synthesis/gate.py -> nofile:$MONO/theses/redundant-compute-expands/examples/monotone-synthesis/gate.py)",
+  "repaired(planted/gate-script-removed, tracked_deleted:examples/monotone-synthesis/gate.py -> fails)",
+  "repaired(planted/lean-source-removed, tracked_deleted:proof/Canon.lean -> fails)",
+  "repaired(planted/needs-build, pre:build:. -> fails)",
+  "repaired(planted/needs-build, artifact_absent:examples/abduce/planted/needs-build/gen/table.txt -> fails)",
+  "minimal_prerequisite(planted/needs-build, examples/abduce/planted/needs-build/gen/table.txt)",
+  "repaired(planted/first-run, pre:self -> fails)",
+  "repaired(planted/first-run, artifact_absent:examples/abduce/planted/first-run/.cache/warm -> fails)",
+  "minimal_prerequisite(planted/first-run, examples/abduce/planted/first-run/.cache/warm)",
+  "repaired(planted/flaky, pre:build:. -> fails)",
+  "repaired(planted/flaky, artifact_absent:examples/abduce/planted/flaky/gen/ok -> fails)",
+  "minimal_prerequisite(planted/flaky, examples/abduce/planted/flaky/gen/ok)",
+  "fail_point(planted/needs-producer, file_absent:data/out.json -> nofile:data/out.json)",
+  "repaired(planted/needs-producer, pre:produce:examples/abduce/planted/needs-producer/tools/gen.py -> fails)",
+  "repaired(planted/needs-producer, artifact_absent:examples/abduce/planted/needs-producer/data/out.json -> fails)",
+  "minimal_prerequisite(planted/needs-producer, examples/abduce/planted/needs-producer/data/out.json)",
+  "repaired(planted/needs-producer > produce:examples/abduce/planted/needs-producer/tools/gen.py, module_missing:planted_helper -> nomodule:planted_helper)",
+  "fail_point(planted/needs-producer > produce:examples/abduce/planted/needs-producer/tools/report.py, file_absent:../data/out.json -> nofile:../data/out.json)",
+  "cause(planted/stray-input, argv_missing:1 -> argv:1)",
+  "repaired(planted/stray-input, stray:theses/redundant-compute-expands/examples/abduce/planted/stray-input/results/a after produce:examples/abduce/planted/stray-input/gen.py a -> fails)",
+  "cause(planted/stray-input, pre:produce:examples/abduce/planted/stray-input/gen.py a -> ends:KeyError: 'log_file')",
+  "repaired(planted/stray-input, stray_files:theses/redundant-compute-expands/examples/abduce/planted/stray-input/results/a/summary-compact.json after produce:examples/abduce/planted/stray-input/gen.py a -> fails)",
+  "minimal_prerequisite(planted/stray-input, theses/redundant-compute-expands/examples/abduce/planted/stray-input/results/a/summary-compact.json)"
+ ],
+ "append_only": true,
+ "head": "a846c045ea0b1332b608b8ddbbf5dab323857ff7247f6693d45cf7eb5af34dc8",
+ "monotone": true,
+ "refused": [
+  {
+   "claim": "d0-seed6-false-does-not-explain",
+   "reason": "planted false: kernel refused (as required)"
+  },
+  {
+   "claim": "d0-seed6-false-not-minimal",
+   "reason": "planted false: kernel refused (as required)"
+  },
+  {
+   "claim": "d0-seed7-false-does-not-explain",
+   "reason": "planted false: kernel refused (as required)"
+  },
+  {
+   "claim": "d0-seed7-false-not-minimal",
+   "reason": "planted false: kernel refused (as required)"
+  },
+  {
+   "claim": "d0-seed8-false-does-not-explain",
+   "reason": "planted false: kernel refused (as required)"
+  },
+  {
+   "claim": "d0-seed8-false-not-minimal",
+   "reason": "planted false: kernel refused (as required)"
+  },
+  {
+   "claim": "srce/monotone-synthesis:env_unset:ABDUCTION_UNREAD",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "srce/monotone-synthesis:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "srce/monotone-synthesis:env_unset:ABDUCTION_UNREAD",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "srce/monotone-synthesis:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "srce/monotone-synthesis:env_unset:ABDUCTION_UNREAD",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "srce/monotone-synthesis:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "srce/admission:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/lean-off-path:env_unset:ABDUCTION_UNREAD",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/lean-off-path:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/ms-without-IQ:file_absent:/tmp/abduction-unrelated",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/ms-without-IQ:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed:pre:produce:examples/incremental-recomputation/gate.py",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed:pre:produce:examples/monotone-synthesis/gate.py",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed:pre:produce:examples/monotone-synthesis/ingest.py",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed > produce:examples/incremental-recomputation/gate.py:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed > produce:examples/monotone-synthesis/gate.py:argv_missing:2",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed > produce:examples/monotone-synthesis/gate.py:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/gate-script-removed > produce:examples/monotone-synthesis/ingest.py:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/lean-source-removed:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/needs-build:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/needs-build:pre:doc:touch decoy.txt",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/flaky:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/needs-producer:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/needs-producer:pre:produce:examples/abduce/planted/needs-producer/tools/report.py",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/needs-producer > produce:examples/abduce/planted/needs-producer/tools/report.py:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/stray-input:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  },
+  {
+   "claim": "planted/stray-input:pre:self",
+   "claimed_verdict": "REFUTED",
+   "reason": "recomputed: not verified"
+  }
+ ],
+ "store_after": 2218,
+ "store_before": 0
+}
