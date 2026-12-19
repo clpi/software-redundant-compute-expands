@@ -12,6 +12,10 @@ computes the one unifier there and compares; it never searches. Rules:
                                        to right, 1 right to left), rewrites the subterm at path in
                                        literal b of j (also inside a negative literal)
   {"rule": "eqres", "from": [i, a]}      negative equation a of i with unifiable sides
+  {"rule": "acres", "from": [i, a, j1, j2, ...]}  negative equation a of i whose sides are equal modulo
+                                       AC: the clauses j1, j2, ... are unit equations f(X,Y) = f(Y,X) and
+                                       f(f(X,Y),Z) = f(X,f(Y,Z)), and for each f cited both ways, f-chains
+                                       are flattened and sorted (E's AC resolution); literal a goes
   {"rule": "eqfact", "from": [i, a, b, d, e]}  positive equations a, b of i: side d of a unified with
                                        side e of b gives other(a) != other(b) | b | rest
   {"rule": "chain", "from": [...], "chain": [steps]}  up to 24 of the above in one step
@@ -256,7 +260,7 @@ def infer(st, have):
             raise KeyError(i)
         return have[i]
     # literal numbers, sides and positions are plain non-negative integers (no counting from the end)
-    pos = {"res": (1, 3), "fact": (1, 2), "eqres": (1,), "eqfact": (1, 2, 3, 4), "sup": (1, 2, 4)}
+    pos = {"res": (1, 3), "fact": (1, 2), "eqres": (1,), "eqfact": (1, 2, 3, 4), "sup": (1, 2, 4), "acres": (1,)}
     if rule in pos:
         if any(k >= len(f) or type(f[k]) is not int or f[k] < 0 for k in pos[rule]):
             return "a literal number must be a non-negative integer"
@@ -294,6 +298,26 @@ def infer(st, have):
             if s is None:
                 return "the sides do not unify"
             return [(x, subst(t, s)) for k, (x, t) in enumerate(A) if k != a]
+        if rule == "acres":
+            i, a, ax = f[0], f[1], f[2:]
+            A = cl(i)
+            s0, e = A[a]
+            if s0 or e[0] != "=":
+                return "no negative equation there"
+            comm, assoc = set(), set()
+            for j in ax:
+                C = cl(j)
+                if len(C) != 1 or not C[0][0] or C[0][1][0] != "=":
+                    return "an AC axiom must be a positive unit equation"
+                l, r = C[0][1][1], C[0][1][2]
+                g = ac_axiom(l, r) or ac_axiom(r, l)
+                if g is None:
+                    return "a cited clause is neither commutativity nor associativity"
+                (comm if g[0] == "c" else assoc).add(g[1])
+            acs = comm & assoc
+            if not acs or acnorm(e[1], acs) != acnorm(e[2], acs):
+                return "the sides are not equal modulo AC"
+            return [x for k, x in enumerate(A) if k != a]
         if rule == "eqfact":
             i, a, b, d, e = f
             A = cl(i)
@@ -337,6 +361,42 @@ def infer(st, have):
     except (KeyError, IndexError, TypeError, ValueError):
         return "a parent or literal is not there"
     return f"unknown rule {rule}"
+
+
+def ac_axiom(l, r):
+    """("c", f) for f(X,Y) = f(Y,X), ("a", f) for f(f(X,Y),Z) = f(X,f(Y,Z)), with distinct variables; else None"""
+    v = lambda t: t[0] == "?"
+    if l[0] == "?" or r[0] == "?" or len(l) != 3 or l[0] != r[0] or len(r) != 3:
+        return None
+    f = l[0]
+    if v(l[1]) and v(l[2]) and l[1] != l[2] and r[1:] == (l[2], l[1]):
+        return ("c", f)
+    a, z, x, b = l[1], l[2], r[1], r[2]
+    if a[0] == f and len(a) == 3 and b[0] == f and len(b) == 3 and all(v(t) for t in (a[1], a[2], z)) \
+            and len({a[1], a[2], z}) == 3 and x == a[1] and b[1] == a[2] and b[2] == z:
+        return ("a", f)
+    return None
+
+
+def acnorm(t, acs):
+    """t with the arguments of every chain of an AC symbol flattened and sorted, nested to the right"""
+    if t[0] == "?":
+        return t
+    args = [acnorm(x, acs) for x in t[1:]]
+    if t[0] in acs and len(args) == 2:
+        flat = []
+        for x in args:
+            flat.extend(_chain(x, t[0]))
+        flat.sort(key=repr)
+        r = flat[-1]
+        for x in reversed(flat[:-1]):
+            r = (t[0], x, r)
+        return r
+    return (t[0],) + tuple(args)
+
+
+def _chain(t, f):
+    return _chain(t[1], f) + _chain(t[2], f) if t[0] == f and len(t) == 3 else [t]
 
 
 def tvars(t, acc):

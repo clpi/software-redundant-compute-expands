@@ -261,7 +261,11 @@ def main():
     report("goal_definition_over_variables", good and any(st.get("rule") == "fundef" and len(st["lits"][0][1][1]) > 1 for st in steps), note)
     # the other new options each still refute the group problem with a proof that checks
     for extra in (["--lpo"], ["--prec", "o"], ["--prec", "r"], ["--prec", "F"], ["--nwc", "3"], ["--lrs"], ["--urr"],
-                  ["--kbow", "2", "--prec", "f"], ["--psel", "--sel", "5", "--heur", "e"], ["--initfirst", "--heur", "e"]):
+                  ["--kbow", "2", "--prec", "f"], ["--psel", "--sel", "5", "--heur", "e"], ["--initfirst", "--heur", "e"],
+                  ["--age", "3", "--ratio", "1"], ["--ac"], ["--simul"], ["--prec", "h", "--kbow", "3"],
+                  ["--heur", "(1.Diversityweight(ConstPrio,1,1,1.5,1,1,-2,-2,0,0))", "--eexact"],
+                  ["--heur", "(1.StaggeredWeight(ConstPrio,2),1.SymbolTypeweight(ConstPrio,10,7,-2,5,9999.9,2,1.5))", "--eexact"],
+                  ["--heur", "(1.RelevanceLevelWeight2(PreferProcessed,0,1,2,1,1,1,200,200,2.5,9999.9,9999.9))", "--eexact"]):
         q = os.path.join(tmp, "bg_" + "_".join(x.strip("-") for x in extra) + ".p")
         open(q, "w").write(PROBLEMS["boolean_group"])
         good, note = prove(q, extra)
@@ -272,6 +276,20 @@ def main():
                        "cnf(g, negated_conjecture, ~q(a)).\n")
     good, note = prove(p, ["--urr"])
     report("unit_resulting_resolution_checks", good, note)
+    # simultaneous paramodulation (--simul): f(a) = b into p(f(a), f(a)) rewrites both occurrences in one
+    # step, marked "sim" in the proof, and the checker replays it
+    p = os.path.join(tmp, "simul.p")
+    open(p, "w").write("cnf(a1, axiom, f(a) = b).\ncnf(a2, axiom, p(f(X), f(X)) | q(X)).\ncnf(a3, axiom, ~q(a)).\n"
+                       "cnf(g, negated_conjecture, ~p(b, b)).\n")
+    good, note = prove(p, ["--simul"])
+    steps = json.load(open(p + ".json")) if good else []
+    report("simultaneous_paramodulation_checks", good and any(st.get("sim") for st in steps), note)
+    # AC: with f commutative and associative, f(a, f(b, c)) = f(c, f(a, b)) is deleted as an AC tautology
+    p = os.path.join(tmp, "ac.p")
+    open(p, "w").write("cnf(c, axiom, f(X, Y) = f(Y, X)).\ncnf(a, axiom, f(f(X, Y), Z) = f(X, f(Y, Z))).\n"
+                       "cnf(g, negated_conjecture, f(a, f(b, c)) != f(c, f(a, b))).\n")
+    good, note = prove(p, ["--ac"])
+    report("ac_problem_checks", good, note)
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
 
