@@ -361,7 +361,31 @@ searches, and sup did not. Now:
 - `--kbow 2` gives symbols E's exact `invfreqrank` weights (the most frequent symbols weigh 1, each rarer
   frequency one more, constants 1); `--kbow` stays the earlier 1-to-4 version. `--psel` is E's P-selection
   (with SelectComplex's last branch, every positive literal is selected too), `--initfirst` is E's
-  `prefer_initial_clauses`.
+  `prefer_initial_clauses`. `--uord` puts the input clauses into the queues in E's Uniqweight order
+  (lightest first, ties in file order), as E does before it starts, so the age queue and every weight tie
+  follow E's order and not the file's. On FLD070-4, with one fixed E heuristic on both sides, sup took the
+  file's 4- and 6-literal axioms first, then their 7- and 8-literal resolvents, and made about 245 clauses
+  per given clause to E's 24. With `--uord` it takes 143 given clauses to E's 130 and proves it in 0.05 s.
+  On 60 development problems under that heuristic, sup goes from 35 to 40 proofs, E has 38.
+- Running E's own strategy inside sup, to find where the two still differ. E picks its search strategy in a
+  second stage (the "Search class" configuration that `eprover --auto -v` prints, then
+  `--print-strategy=NAME`), and its term order is what that strategy names, not what the first dump says.
+  sup now builds those orders itself: `--kbow 4` is E's `precedence` weights (1 plus the symbols below,
+  E's 21 internal symbols counted where E puts them), `--kconst 1|g` is `to_const_weight`, `--prec c` and
+  `--prec m` are `invfreqconjmax` and `invfreqconstmin`; `--symw FILE` reads weights and ranks a debug
+  build of E printed. Under `--eexact` sup now also follows E where it had differed: Clauseweight and
+  Refinedweight count an equation's `=` and not `$true` (E's EqnCorrectedWeight), ConjectureRelativeSymbolWeight
+  takes E's argument order, ConjectureTermPrefixWeight is E's (it used to fall back silently to Refinedweight),
+  a selected positive literal is never paramodulated from, a new clause is weighed with its selection (an
+  input clause without), subsumption waits until a clause is picked (an active unit still deletes a matching
+  literal at once, as E's rewriting does), and the queue turn is not lost at the end of `--presat`.
+  `--ecanon` is E's ClauseSetCanonize order (literals inside each input clause, then the clauses, which
+  decides between inputs of equal Uniqweight). On FLD038-1 sup now takes the same first 96 given clauses as E
+  in the same order. On the 20 problems of test8 that only E solved and that E's first strategy solves
+  alone in 10 s, sup with that strategy now proves 9 (it proved 2), every proof checked. On the 178
+  development problems the schedule misses, sup with E's per-problem strategy proves 7, 2 of them new to
+  the candidate pool. None of this changes a run without these options (288 runs of every schedule slice
+  give the same counts as before).
 - From Vampire's options, found by switching them off one at a time on the problems only Vampire solved:
   `--tgt 2` (goal definitions over variables: a goal subterm with variables gets `sF(X1..Xk)`, the new
   symbols lowest in the precedence, so `t -> sF(..)` orients), `--lpo` (a memoized lexicographic path

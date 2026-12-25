@@ -33,7 +33,7 @@ static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t
 #define GROW(p, n, c) do { if ((n) >= (c)) { (c) = (c) ? (c) * 2 : 1024; while ((n) >= (c)) (c) *= 2; (p) = xrealloc((p), (size_t)(c) * sizeof(*(p))); } } while (0)
 
 /* ---------------- symbols and hash-consed terms */
-typedef struct { char *name; int arity, freq, nm, conj, kw, tg, occ; } sym;   /* tg: a --tgt 2 definition symbol (lowest in the precedence); occ: order of first occurrence */   /* nm: split name index, or -1 */
+typedef struct { char *name; int arity, freq, nm, conj, kw, tg, occ, prk; } sym;   /* tg: a --tgt 2 definition symbol (lowest in the precedence); occ: order of first occurrence */   /* nm: split name index, or -1 */
 static sym *SY; static int NSY, CSY;
 static int sym_of(const char *s, int a) {
     for (int i = 0; i < NSY; i++) if (SY[i].arity == a && !strcmp(SY[i].name, s)) return i;
@@ -166,14 +166,30 @@ static void vbal(int t, int d) {
     int *vv, n; vvec(t, &vv, &n);
     for (int k = 0; k < n; k++) { int v = vv[2 * k]; if (v < MAXV) { if (VC[v] == 0 && NVT < 4096) VT[NVT++] = v; VC[v] += d * vv[2 * k + 1]; } }
 }
+static int EEXACT; static int PRESAT;
+static int SOSM = 'g';   /* --sos g|n|0: the set of support that SimulateSOS and DeferSOS read. g (default): the negated conjecture
+                            and what is derived from it; n: input clauses with no positive literal and their descendants (E
+                            without use_tptp_sos); 0: none (E with use_tptp_sos on a CNF problem, whose negated_conjecture
+                            clauses are not of E's type conjecture) */
 static int PRECF;   /* --prec f: by fewer occurrences only (E's invfreq), arity not first */
-static int PRECM = 'a'; static int HACKMAXU = -1;   /* --prec a (default), f, o (first occurrence, later greater), r (reverse arity), F (more occurrences greater) */
+static int KCONST = -1;   /* --kconst 1: constants weigh 1 in the term order; g: as the weight scheme gives (E's to_const_weight) */
+static const char *SYMW; static int PRECM = 'a'; static int HACKMAXU = -1;   /* --prec a (default), f, o (first occurrence, later greater), r (reverse arity), F (more occurrences greater) */
 static int prec_gt(int f, int g) {   /* equality least; then by arity, then by fewer occurrences, then by index */
     if (f == EQ) return 0; if (g == EQ) return 1;
     if (SY[f].tg != SY[g].tg) return SY[g].tg;   /* goal definition symbols lowest (--tgt 2), so t -> sF(X..) orients */
+    if (PRECM == 'x') return SY[f].prk > SY[g].prk;   /* --symw: a precedence read from a file */
     if (PRECM == 'o') return f > g;
     if (PRECM == 'r') { if (SY[f].arity != SY[g].arity) return SY[f].arity < SY[g].arity; if (SY[f].freq != SY[g].freq) return SY[f].freq < SY[g].freq; return f > g; }
     if (PRECM == 'F') { if (SY[f].freq != SY[g].freq) return SY[f].freq > SY[g].freq; return f > g; }
+    if (PRECM == 'c' || PRECM == 'm') {   /* E's invfreqconjmax: conjecture symbols above the rest, then by fewer occurrences, then
+                                         arity; invfreqconstmin: constants least (the more frequent above), the rest by
+                                         fewer occurrences, then arity; then first occurrence */
+        long k1f, k2f, k3f, k1g, k2g, k3g;
+        if (PRECM == 'c') { k1f = SY[f].conj != 0; k2f = -SY[f].freq; k3f = SY[f].arity; k1g = SY[g].conj != 0; k2g = -SY[g].freq; k3g = SY[g].arity; }
+        else { k1f = SY[f].arity == 0 ? -(1L << 40) : -SY[f].freq; k2f = SY[f].arity == 0 ? SY[f].freq : SY[f].arity; k3f = 0;
+               k1g = SY[g].arity == 0 ? -(1L << 40) : -SY[g].freq; k2g = SY[g].arity == 0 ? SY[g].freq : SY[g].arity; k3g = 0; }
+        if (k1f != k1g) return k1f > k1g; if (k2f != k2g) return k2f > k2g; if (k3f != k3g) return k3f > k3g; return SY[f].occ > SY[g].occ;
+    }
     if (PRECM == 'h') {   /* E's invfreqhack: constants least (more frequent smaller), the most frequent unary symbols
                              greatest, the rest by fewer occurrences then arity, then first occurrence */
         long k1f, k2f, k1g, k2g;
@@ -185,6 +201,7 @@ static int prec_gt(int f, int g) {   /* equality least; then by arity, then by f
     }
     if (!PRECF && SY[f].arity != SY[g].arity) return SY[f].arity > SY[g].arity;
     if (SY[f].freq != SY[g].freq) return SY[f].freq < SY[g].freq;
+    if (PRECF && EEXACT && SY[f].arity != SY[g].arity) return SY[f].arity > SY[g].arity;   /* E's invfreq breaks a tie by arity */
     return f > g;
 }
 /* --lpo: the lexicographic path order instead of KBO (same precedence). Terms are shared and variables
@@ -247,7 +264,7 @@ static int kbo_lex(int s, int t) { for (int i = 0; i < T[s].n; i++) { int r = kb
 
 /* ---------------- clauses */
 enum { R_INPUT, R_RES, R_SUP, R_EQRES, R_FACT, R_EQFACT, R_LEMMA, R_DEFINE, R_COMP, R_SPLITDEF, R_FUNDEF, R_ACRES };
-typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew; long age; char st, rule, goal, psel, sim; uint64_t mask; } clause;   /* psel: E's P-selection, every positive literal selected too */   /* st: 0 record only, 1 passive, 2 active, 3 gone */
+typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew; long age; char st, rule, goal, psel, sim, init, sos; uint64_t mask; } clause;   /* psel: E's P-selection, every positive literal selected too */   /* st: 0 record only, 1 passive, 2 active, 3 gone */
 static clause *C; static int NC, CC;
 static char *LS; static int *LA; static char *LE; static long NL, CL;   /* sign, atom, eligible */
 static int *PATHS; static long NPATH, CPATH;
@@ -268,6 +285,7 @@ static int new_clause(int n, const char *sg, const int *at, int nv, char rule, i
     int w = 0; uint64_t m = 0; for (int i = 0; i < n; i++) { LS[NL + i] = sg[i]; LA[NL + i] = at[i]; LE[NL + i] = 1; w = satadd(w, T[at[i]].w); m = tmask(at[i], m); }
     NL += n; c->w = w; c->mask = m;
     c->goal = (p1 >= 0 && C[p1].goal) || (p2 >= 0 && C[p2].goal);
+    c->sos = (p1 >= 0 && C[p1].sos) || (p2 >= 0 && C[p2].sos);
     c->ew = clause_ew(id);
     while (NPATH + plen >= CPATH) { CPATH = CPATH ? CPATH * 2 : 1 << 14; PATHS = xrealloc(PATHS, CPATH * sizeof(int)); }
     c->pa0 = (int)NPATH; c->plen = plen; if (plen) memcpy(PATHS + NPATH, path, plen * sizeof(int)); NPATH += plen;
@@ -366,7 +384,7 @@ static void set_elig(int c) {   /* maximal literals, then selection, before any 
     x->sel = (int)best;
 }
 static int elig_into(int c, int i) { return C[c].sel >= 0 ? (i == C[c].sel || (C[c].psel && SG(c, i) && !ISLAB(c, i))) : EL(c, i); }
-static int elig_from(int c, int i) { return C[c].sel < 0 ? SG(c, i) && EL(c, i) : C[c].psel && SG(c, i) && !ISLAB(c, i); }
+static int elig_from(int c, int i) { return C[c].sel < 0 ? SG(c, i) && EL(c, i) : !EEXACT && C[c].psel && SG(c, i) && !ISLAB(c, i); }   /* E never paramodulates from a selected positive literal (ClauseCollectFromTerms) */
 
 /* ---------------- building inference results */
 static char NSG[4096]; static int NAT[4096]; static int NN;
@@ -514,7 +532,11 @@ static int is_assoc(int l, int r, int *f) {   /* f(f(X,Y),Z) = f(X,f(Y,Z)) */
 static void ac_detect(long nprob);
 static int subsumes(int s, int d);
 static int fsub_lookup(int d);
-static int simplify(int c) {   /* the clause after simplification, or -1 when it goes */
+static int simplify_(int c); static int NOFSUB;   /* set while a new clause is simplified under --eexact: E checks subsumption only when it picks a clause */
+static int simplify(int c) {   /* the clause after simplification, or -1 when it goes; a simplified input clause is still one */
+    char ini = C[c].init; int s = simplify_(c); if (s >= 0) C[s].init = ini; return s;
+}
+static int simplify_(int c) {
     for (int round = 0; round < 1000; round++) {
         int xn = C[c].n;
         for (int i = 0; i < xn; i++) {
@@ -557,7 +579,9 @@ static int simplify(int c) {   /* the clause after simplification, or -1 when it
         break;
     }
     if (C[c].n == 0) return c;
-    if (fsub_lookup(c)) { SUBSUMED++; return -1; }
+    if (NOFSUB) {   /* E's rewriting still makes a literal P true by an active unit P' that matches it (P' -> $true) */
+        for (int i = 0; i < C[c].n; i++) if (SG(c, i) && !ISEQ(AT(c, i)) && !ISLAB(c, i) && find_reflect(0, AT(c, i)) >= 0) { SUBSUMED++; return -1; }
+    } else if (fsub_lookup(c)) { SUBSUMED++; return -1; }
     return c;
 }
 /* s subsumes d: one matching sends every literal of s to a literal of d of the same sign. The literals of
@@ -826,8 +850,8 @@ static int hpop(int *h, long *n, int (*lt)(int, int));
    weigh like Refinedweight with E's usual values. FIFOWeight is the age queue. */
 #define EQMAX 16
 typedef struct { int fifo, prio, ratio; double fw, cw, pw, vw, nfw, nvw, cm, cfw, cpw, mt, ml, um, pm;
-    int kind, swk; double fd1, fd2, vd1, vd2, stag, tw, av[16]; double *sw; int nsw; } equeue;   /* --eexact: kind 1 Diversityweight, 2 StaggeredWeight; swk 1 conjecture symbols, 2 relevance levels (per-symbol weights in sw); tw: E's weight of $true in a predicate literal */
-static int EEXACT; static long NPROB0; static int *INPUTS;
+    int kind, swk; double fd1, fd2, vd1, vd2, stag, tw, eqw, av[16]; int ptroot; double *sw; int nsw; } equeue;   /* --eexact: kind 1 Diversityweight, 2 StaggeredWeight; swk 1 conjecture symbols, 2 relevance levels (per-symbol weights in sw); tw: E's weight of $true in a predicate literal */
+static long NPROB0; static int *INPUTS;
 static equeue EQS[EQMAX]; static int NEQ;
 static float *EKEY; static int *EPRI; static long CEKEY;
 static int *EH[EQMAX]; static long NEH[EQMAX], CEH[EQMAX];
@@ -839,8 +863,10 @@ static int prio_code(const char *s) {
 static int clause_prio(int c, int code) {
     int n = C[c].n, pos = 0, neg = 0; for (int i = 0; i < n; i++) { if (ISLAB(c, i)) continue; if (SG(c, i)) pos++; else neg++; }
     int gr = 1; for (int i = 0; i < n && gr; i++) gr = T[AT(c, i)].gr;
+    int sos = C[c].sos || (EEXACT && C[c].init);   /* E's SimulateSOS and DeferSOS: the set of support, and with --eexact
+                                                      also every input clause (E's CPInitial), as E's own priority functions read it */
     switch (code) {
-    case 1: return C[c].goal; case 2: return !C[c].goal; case 3: return pos == 0; case 4: return pos > 0;
+    case 1: return sos; case 2: return !sos; case 3: return pos == 0; case 4: return pos > 0;
     case 5: return pos <= 1; case 6: return pos > 1; case 7: return pos + neg == 1; case 8: return pos + neg != 1;
     case 9: return neg == 0; case 10: return pos == 0; case 11: return -neg; case 12: return -(pos + neg);
     case 13: return gr; case 14: return !gr; default: return 0;
@@ -869,7 +895,7 @@ static double eq_weight(const equeue *q, int c, const char *mx) {
         int a = AT(c, i), sg = SG(c, i); double w;
         if (ISEQ(a)) {
             double l = eq_term(q, ARG(a, 0), 0, !sg), r = eq_term(q, ARG(a, 1), 0, !sg); int k = kbo(ARG(a, 0), ARG(a, 1));
-            w = k == KGT ? q->mt * l + r : k == KLT ? l + q->mt * r : q->mt * (l + r) * q->um;
+            w = (k == KGT ? q->mt * l + r : k == KLT ? l + q->mt * r : q->mt * (l + r) * q->um) + q->eqw;
         } else w = q->mt * eq_term(q, a, 1, !sg) + q->tw;
         if (mx[i]) w *= q->ml; if (sg) w *= q->pm; tot += w;
     }
@@ -939,7 +965,112 @@ static void sw_init(equeue *q) {   /* per-symbol weights: E's init_conj_vector (
         free(lev); free(in); free(fresh);
     }
 }
+/* E's ConjectureTermPrefixWeight (che_prefixweight.c, after Jakubuv and Urban, CICM 2016): the terms of the negated
+   conjecture, or their subterms and generalizations, go into a trie of preorder symbol strings with variables
+   numbered by first occurrence; a clause term weighs match * (its longest prefix found in the trie) + miss * (the rest). */
+typedef struct { int tok, child; } ptedge;
+typedef struct { ptedge *e; int n, cap; } ptnode;
+static ptnode *PTN; static int NPTN, CPTN;
+static int pt_new(void) { if (NPTN == CPTN) { CPTN = CPTN ? 2 * CPTN : 256; PTN = xrealloc(PTN, CPTN * sizeof(ptnode)); } PTN[NPTN] = (ptnode){0, 0, 0}; return NPTN++; }
+static int pt_child(int nd, int tok, int make) {
+    for (int i = 0; i < PTN[nd].n; i++) if (PTN[nd].e[i].tok == tok) return PTN[nd].e[i].child;
+    if (!make) return -1;
+    int ch = pt_new();
+    if (PTN[nd].n == PTN[nd].cap) { PTN[nd].cap = PTN[nd].cap ? 2 * PTN[nd].cap : 4; PTN[nd].e = xrealloc(PTN[nd].e, PTN[nd].cap * sizeof(ptedge)); }
+    PTN[nd].e[PTN[nd].n++] = (ptedge){tok, ch}; return ch;
+}
+/* token strings: symbol f is f + 2, $true is 1, the k-th variable (after renaming) is -(k + 1) */
+typedef struct { int *v; int n, cap; } ivec2;
+static void pv_push(ivec2 *a, int x) { if (a->n == a->cap) { a->cap = a->cap ? 2 * a->cap : 16; a->v = xrealloc(a->v, a->cap * sizeof(int)); } a->v[a->n++] = x; }
+static void pt_norm(int *v, int n) {   /* alpha-normalize variable tokens by first occurrence */
+    int map[512], from[512], nm = 0;
+    for (int i = 0; i < n; i++) if (v[i] < 0) { int j = 0; while (j < nm && from[j] != v[i]) j++; if (j == nm && nm < 512) { from[nm] = v[i]; map[nm] = -(nm + 1); nm++; } if (j < nm) v[i] = map[j]; }
+}
+static void pt_insert(int root, int *v, int n) { pt_norm(v, n); int nd = root; for (int i = 0; i < n; i++) nd = pt_child(nd, v[i], 1); }
+static void pt_flat(int t, ivec2 *out) {   /* preorder tokens of a clause term (variables by their number, renamed later) */
+    if (ISVAR(t)) { pv_push(out, -(VNO(t) + 1)); return; }
+    pv_push(out, T[t].f + 2); for (int i = 0; i < T[t].n; i++) pt_flat(ARG(t, i), out);
+}
+/* generalizations (E's compute_subterms_generalizations): each occurrence of a subterm may become a fresh variable,
+   and a repeated (shared) subterm also any variable an earlier occurrence became; constants stay; compound terms take
+   every combination of their arguments' generalizations, at most 1001 per term */
+typedef struct { ivec2 *g; int n, cap; } gvec;
+static void gv_push(gvec *a, ivec2 x) { if (a->n == a->cap) { a->cap = a->cap ? 2 * a->cap : 8; a->g = xrealloc(a->g, a->cap * sizeof(ivec2)); } a->g[a->n++] = x; }
+static int GFRESH; static int *GTVN, GTVCAP;   /* per term id: fresh variables its occurrences became so far */
+static int **GTVL;
+static gvec pt_gens(int t, int truet, gvec *all) {
+    gvec res = {0, 0, 0};
+    int key = truet ? 0 : t + 1;   /* $true is its own entry */
+    if (key >= GTVCAP) { int nc = GTVCAP ? GTVCAP : 1024; while (nc <= key) nc *= 2; GTVN = xrealloc(GTVN, nc * sizeof(int)); GTVL = xrealloc(GTVL, nc * sizeof(int *)); for (int i = GTVCAP; i < nc; i++) { GTVN[i] = 0; GTVL[i] = NULL; } GTVCAP = nc; }
+    GTVL[key] = xrealloc(GTVL[key], (GTVN[key] + 1) * sizeof(int)); GTVL[key][GTVN[key]++] = -(++GFRESH) - 100000;
+    for (int i = 0; i < GTVN[key]; i++) { ivec2 x = {0, 0, 0}; pv_push(&x, GTVL[key][i]); gv_push(&res, x); }
+    if (!truet && ISVAR(t)) return res;
+    if (truet || T[t].n == 0) { ivec2 x = {0, 0, 0}, y = {0, 0, 0}; pv_push(&x, truet ? 1 : T[t].f + 2); pv_push(&y, x.v[0]); gv_push(&res, x); gv_push(all, y); return res; }
+    int n = T[t].n; gvec *sg = xmalloc(n * sizeof(gvec)); int *cur = xmalloc(n * sizeof(int));
+    for (int i = 0; i < n; i++) { sg[i] = pt_gens(ARG(t, i), 0, all); cur[i] = 0; }
+    for (int it = 0; it <= 1000; it++) {
+        ivec2 x = {0, 0, 0}, y = {0, 0, 0}; pv_push(&x, T[t].f + 2);
+        for (int i = 0; i < n; i++) { ivec2 *a = &sg[i].g[cur[i]]; for (int k = 0; k < a->n; k++) pv_push(&x, a->v[k]); }
+        for (int k = 0; k < x.n; k++) pv_push(&y, x.v[k]);
+        gv_push(&res, x); gv_push(all, y);
+        int i = n - 1; while (i >= 0 && cur[i] == sg[i].n - 1) i--;
+        if (i < 0) break; cur[i]++; for (i = i + 1; i < n; i++) cur[i] = 0;
+    }
+    for (int i = 0; i < n; i++) { for (int k = 0; k < sg[i].n; k++) free(sg[i].g[k].v); free(sg[i].g); }
+    free(sg); free(cur); return res;
+}
+static void pt_add_side(int root, int t, int truet, int rel) {
+    if (rel == 3) {
+        gvec all = {0, 0, 0}; gvec top = pt_gens(t, truet, &all);
+        for (int k = 0; k < top.n; k++) free(top.g[k].v); free(top.g);
+        for (int k = 0; k < all.n; k++) { pt_insert(root, all.g[k].v, all.g[k].n); free(all.g[k].v); } free(all.g);
+        return;
+    }
+    if (truet) { int v = 1; pt_insert(root, &v, 1); return; }
+    if (rel == 0) { ivec2 x = {0, 0, 0}; pt_flat(t, &x); pt_insert(root, x.v, x.n); free(x.v); return; }
+    if (ISVAR(t)) return;   /* rel 1 (and 2, without E's top generalizations): every non-variable subterm */
+    ivec2 x = {0, 0, 0}; pt_flat(t, &x); pt_insert(root, x.v, x.n); free(x.v);
+    for (int i = 0; i < T[t].n; i++) pt_add_side(root, ARG(t, i), 0, rel);
+}
+static void pt_init(equeue *q) {
+    q->ptroot = pt_new(); int rel = (int)q->av[1];
+    for (long i = 0; i < NPROB0; i++) {
+        int c = INPUTS[i]; if (!C[c].goal) continue;
+        for (int k = 0; k < C[c].n; k++) {
+            int a = AT(c, k);
+            if (ISEQ(a)) { pt_add_side(q->ptroot, ARG(a, 0), 0, rel); pt_add_side(q->ptroot, ARG(a, 1), 0, rel); }
+            else { pt_add_side(q->ptroot, a, 0, rel); pt_add_side(q->ptroot, -1, 1, rel); }
+        }
+    }
+}
+static double pt_term(equeue *q, int t, int truet) {
+    ivec2 x = {0, 0, 0}; if (truet) pv_push(&x, 1); else pt_flat(t, &x);
+    pt_norm(x.v, x.n); long m = 0, miss = 0; int nd = q->ptroot;
+    for (int i = 0; i < x.n; i++) { if (nd >= 0) nd = pt_child(nd, x.v[i], 0); if (nd >= 0) m++; else miss++; }
+    free(x.v); return m * q->av[2] + miss * q->av[3];
+}
+static double *PTMEMO[EQMAX]; static long CPTMEMO[EQMAX];
+static double pt_termm(equeue *q, int t) {
+    int k = (int)(q - EQS);
+    if (t >= CPTMEMO[k]) { long nc = CPTMEMO[k] ? CPTMEMO[k] : 1 << 12; while (nc <= t) nc *= 2; PTMEMO[k] = xrealloc(PTMEMO[k], nc * sizeof(double)); for (long i = CPTMEMO[k]; i < nc; i++) PTMEMO[k][i] = -1; CPTMEMO[k] = nc; }
+    if (PTMEMO[k][t] < 0) PTMEMO[k][t] = pt_term(q, t, 0);
+    return PTMEMO[k][t];
+}
+static double pt_weight(equeue *q, int c, const char *mx) {
+    if (q->ptroot < 0) pt_init(q);
+    double tot = 0, tw = pt_term(q, -1, 1);
+    for (int i = 0; i < C[c].n; i++) {
+        int a = AT(c, i), sg = SG(c, i); double w;
+        if (ISEQ(a)) {
+            double l = pt_termm(q, ARG(a, 0)), r = pt_termm(q, ARG(a, 1)); int k = kbo(ARG(a, 0), ARG(a, 1));
+            w = k == KGT ? q->mt * l + r : k == KLT ? l + q->mt * r : q->mt * (l + r);
+        } else w = q->mt * pt_termm(q, a) + tw;
+        if (mx[i]) w *= q->ml; if (sg) w *= q->pm; tot += w;
+    }
+    return tot;
+}
 static double eq_weight_x(equeue *q, int c, const char *mx) {
+    if (q->kind == 3) return pt_weight(q, c, mx);
     if (q->kind == 2) {   /* StaggeredWeight: standard weight over a stagger limit from the input clauses */
         if (q->stag <= 0) { long m = 0; for (long i = 0; i < NPROB0; i++) { long w = clause_stdw(INPUTS[i]); if (w > m) m = w; } q->stag = q->av[0] * m; if (q->stag < 1) q->stag = 1; }
         return (double)(long)(clause_stdw(c) / q->stag);
@@ -969,10 +1100,14 @@ static void eq_add(const char *name, int prio, int ratio, const double *v, int n
     else if (!strcmp(name, "OrientLMaxWeight")) { q->fw = q->cw = q->pw = A(0); q->vw = A(1); q->um = A(2); q->ml = A(3); q->pm = A(4); q->mt = 1; }
     if (EEXACT) {   /* E 3.5's own definitions; $true weighs as E counts it in a predicate literal */
         for (int i = 0; i < 16; i++) q->av[i] = A(i);
-        if (!strcmp(name, "Clauseweight") || !strcmp(name, "Refinedweight")) q->tw = q->fw;
+        if (!strcmp(name, "Clauseweight") || !strcmp(name, "Refinedweight")) { q->tw = 0; q->eqw = q->fw; }   /* E's EqnCorrectedWeight: $true not counted, an equation's = counted as one symbol */
         else if (!strcmp(name, "Diversityweight")) { q->kind = 1; q->fw = q->cw = q->pw = q->tw = A(0); q->vw = A(1); q->mt = A(2); q->ml = A(3); q->pm = A(4); q->fd1 = A(5); q->fd2 = A(6); q->vd1 = A(7); q->vd2 = A(8); }
         else if (!strcmp(name, "StaggeredWeight")) { q->kind = 2; q->stag = 0; }
+        else if (!strcmp(name, "ConjectureTermPrefixWeight")) { q->kind = 3; q->ptroot = -1; q->mt = A(5); q->ml = A(6); q->pm = A(7); }
         else if (!strcmp(name, "SymbolTypeweight")) { q->fw = A(0); q->vw = A(1); q->cw = A(2); q->pw = A(3); q->tw = A(2); q->mt = A(4); q->ml = A(5); q->pm = A(6); }
+        else if (!strcmp(name, "ConjectureRelativeSymbolWeight")) {   /* E's argument order: conj_mult, fweight, cweight, pweight, vweight, ... */
+            q->swk = 1; double b[6] = { A(1), A(2), A(3), A(0) * A(1), A(0) * A(2), A(0) * A(3) }; for (int i = 0; i < 6; i++) q->av[i] = b[i];
+            q->fw = A(1); q->vw = A(4); q->mt = A(5); q->ml = A(6); q->pm = A(7); }
         else if (!strcmp(name, "ConjectureGeneralSymbolWeight")) { q->swk = 1; for (int i = 0; i < 6; i++) q->av[i] = A(i); q->fw = A(0); q->vw = A(6); q->mt = A(7); q->ml = A(8); q->pm = A(9); }
         else if (!strcmp(name, "ConjectureSymbolWeight")) { q->swk = 1; double b[6] = { A(0), A(0), A(1), A(2), A(2), A(3) }; for (int i = 0; i < 6; i++) q->av[i] = b[i]; q->fw = A(0); q->vw = A(4); q->mt = A(5); q->ml = A(6); q->pm = A(7); q->cfw = q->cpw = -1; }
         else if (!strcmp(name, "RelevanceLevelWeight2")) { q->swk = 2; q->fw = A(4); q->vw = A(7); q->mt = A(8); q->ml = A(9); q->pm = A(10); }
@@ -1054,17 +1189,33 @@ static void lrs_update(double picks) {   /* picks: how many more clauses the loo
     }
     free(v);
 }
+static void tr_term(int t); static int TRACE;
 static void push_passive(int c) {
     if (LRSON && !NEQ && lrs_drop(c)) { C[c].st = 3; LRSDROP++; return; }
     if (NEQ) {
         long need = ((long)c + 1) * NEQ;
         if (need > CEKEY) { long nc = CEKEY ? CEKEY : 1 << 16; while (nc < need) nc *= 2; EKEY = xrealloc(EKEY, nc * sizeof(float)); EPRI = xrealloc(EPRI, nc * sizeof(int)); CEKEY = nc; }
         char mx[4096]; int n = C[c].n < 4096 ? C[c].n : 4096; memset(mx, 0, sizeof mx);   /* literals past 4096 count as not maximal */
+        if (EEXACT && !C[c].init) {   /* E selects literals in a new clause before it weighs it (an input clause, also one put
+                                                          back after the interreduction, is weighed unselected), and a selected
+                                                          literal outranks an unselected one, two selected ones of different
+                                                          sign being incomparable (E's LiteralCompare) */
+            set_elig(c); int sel = C[c].sel, ps = C[c].psel;
+            for (int i = 0; i < n; i++) {
+                int si = sel >= 0 && (i == sel || (ps && SG(c, i))), m = 1;
+                for (int j = 0; j < n && m; j++) {
+                    if (j == i) continue; int sj = sel >= 0 && (j == sel || (ps && SG(c, j)));
+                    if (sj && !si) m = 0; else if (sj == si && (!si || SG(c, i) == SG(c, j)) && lit_gt(SG(c, j), AT(c, j), SG(c, i), AT(c, i))) m = 0;
+                }
+                mx[i] = (char)m;
+            }
+        } else
         for (int i = 0; i < n; i++) { int m = 1; for (int j = 0; j < n && m; j++) if (j != i && lit_gt(SG(c, j), AT(c, j), SG(c, i), AT(c, i))) m = 0; mx[i] = (char)m; }
         for (int k = 0; k < NEQ; k++) {
             EPRI[(long)c * NEQ + k] = clause_prio(c, EQS[k].prio);
             EKEY[(long)c * NEQ + k] = EQS[k].fifo ? (float)C[c].age : (float)(eq_weight_x(&EQS[k], c, mx) * (C[c].goal ? 1 : NWC));
         }
+        if (TRACE >= 3) { fprintf(stderr, "push c%d g%ld", c, GIVEN); for (int k = 0; k < NEQ; k++) fprintf(stderr, " %d/%g", EPRI[(long)c * NEQ + k], (double)EKEY[(long)c * NEQ + k]); fputc(' ', stderr); for (int i = 0; i < C[c].n; i++) { fputs(SG(c, i) ? "+" : "-", stderr); tr_term(AT(c, i)); fputc(' ', stderr); } fputc('\n', stderr); }
         if (LRSON && lrs_drop(c)) { C[c].st = 3; LRSDROP++; return; }
         for (int k = 0; k < NEQ; k++) { EQK = k; hpush(&EH[k], &NEH[k], &CEH[k], c, lesse); }
         hpush(&HA, &NHA, &CHA, c, lessa); return;
@@ -1096,7 +1247,7 @@ static int is_taut(int c) {
 static void keep_now(int c) {
     if (c < 0 || REFUTED >= 0) return;
     if (LAZY && C[c].n > 0 && !all_labels(c)) { if (is_taut(c)) return; C[c].st = 1; KEPT++; push_passive(c); return; }
-    int s = simplify(c); if (s < 0) return;
+    NOFSUB = EEXACT; int s = simplify(c); NOFSUB = 0; if (s < 0) return;
     if (C[s].n == 0) { REFUTED = s; return; }
     if (all_labels(s)) { C[s].st = 6; add_pcl(s); return; }
     C[s].st = 1; KEPT++; push_passive(s);
@@ -1252,6 +1403,7 @@ static char *readall(const char *path) {
 static int AXONLY;   /* --axioms-only: read only included files, to harvest theory lemmas */
 static char **NAMES; static int NNAMES, CNAMES;
 static long NINPUTS, CINPUTS;
+static int ECANON; static void e_sort_lits(int nl, char *sg, int *at);
 static void parse_file(const char *path, const char *root, char **sel, int nsel, int depth);
 static void parse_toks(const char *root, char **sel, int nsel, int depth) {
     while (TI < NTK && !BAD) {
@@ -1289,7 +1441,9 @@ static void parse_toks(const char *root, char **sel, int nsel, int depth) {
         if (AXONLY && depth == 0) keepit = 0;   /* theory mode: only clauses from included axiom files */
         if (!keepit || taut) continue;
         GROW(NAMES, NNAMES, CNAMES); NAMES[NNAMES] = name;
+        if (ECANON) e_sort_lits(nl, sg, at);
         int c = new_clause(nl, sg, at, CNV, R_INPUT, -1, -1, 0, 0, 0, 0, NULL, 0); C[c].name = NNAMES++; C[c].goal = (char)isgoal;
+        { int pos = 0; for (int k = 0; k < nl; k++) pos += sg[k] != 0; C[c].sos = (char)(SOSM == 'g' ? isgoal : SOSM == 'n' ? pos == 0 : 0); }
         GROW(INPUTS, NINPUTS, CINPUTS); INPUTS[NINPUTS++] = c;
     }
     (void)depth;
@@ -1803,6 +1957,65 @@ static void sat_update(void) {
    but one of its literals (predicate literals only) gives that literal as a unit; written as a chain of
    binary resolution steps, so the checker checks each. A new unit tries again the clauses it can resolve with. */
 static int URR; static long URRN, URRBUD;
+static int PRESAT;   /* --presat: E's presaturation interreduction. The input clauses are first taken through the queues with
+                        simplification only (no generating inference), then put back in the order E's reset uses: positive
+                        orientable units (predicate atoms count), unorientable positive units, negative units, the rest,
+                        each group in the order it was processed. Their ages, and so the age queue, follow that order. */
+static int UORD;   /* --uord: input clauses enter the queues in E's Uniqweight order (lightest first), so their ages and ties follow E's, not the file's */
+/* --ecanon: E's preprocessing order (ClauseSetCanonize): literals of each input clause sorted by E's
+   EqnStructWeightLexCompare after EqnCanonize, then the input clauses by ClauseStructWeightLexCompare, which decides
+   between input clauses of equal Uniqweight. -1 stands for $true; E's variable codes fall with first occurrence, so an
+   earlier variable is lexically greater, and every variable is less than every symbol. */
+static int ECANON;
+static long e_sw(int t) { if (t < 0) return 2; if (ISVAR(t)) return 1; long w = 2; for (int i = 0; i < T[t].n; i++) w += e_sw(ARG(t, i)); return w; }
+static long e_tswc(int a, int b) {   /* TermStructWeightCompare */
+    if (a < 0) return b < 0 ? 0 : -1; if (b < 0) return 1;
+    long r = e_sw(a) - e_sw(b); if (r) return r;
+    if (ISVAR(a)) return 0;
+    r = T[a].n - T[b].n; if (r) return r;
+    for (int i = 0; i < T[a].n; i++) if ((r = e_tswc(ARG(a, i), ARG(b, i)))) return r;
+    return 0;
+}
+static long e_code(int t) { return t < 0 ? 1 : ISVAR(t) ? -2L * (VNO(t) + 1) : 1000L + T[t].f; }
+static long e_tlex(int a, int b) {   /* TermLexCompare */
+    long r = e_code(a) - e_code(b); if (r) return r;
+    if (a < 0 || ISVAR(a)) return 0;
+    for (int i = 0; i < T[a].n; i++) if ((r = e_tlex(ARG(a, i), ARG(b, i)))) return r;
+    return 0;
+}
+static void e_sides(int a, int *l, int *r) {   /* EqnCanonize: equal-structure sides put lexically greater first */
+    if (!ISEQ(a)) { *l = a; *r = -1; return; }
+    *l = ARG(a, 0); *r = ARG(a, 1);
+    if (!e_tswc(*l, *r) && e_tlex(*l, *r) < 0) { int x = *l; *l = *r; *r = x; }
+}
+static long e_eswc(int s1, int a1, int s2, int a2) {   /* EqnStructWeightCompare */
+    if (s1 && !s2) return -1; if (s2 && !s1) return 1;
+    int q1 = ISEQ(a1), q2 = ISEQ(a2); if (q1 && !q2) return -1; if (q2 && !q1) return 1;
+    int l1, r1, l2, r2; e_sides(a1, &l1, &r1); e_sides(a2, &l2, &r2);
+    long r = (e_sw(l1) + e_sw(r1)) - (e_sw(l2) + e_sw(r2)); if (r) return r;
+    if ((r = e_tswc(l1, l2))) return r; return e_tswc(r1, r2);
+}
+static long e_eswlc(int s1, int a1, int s2, int a2) {   /* EqnStructWeightLexCompare */
+    long r = e_eswc(s1, a1, s2, a2); if (r) return r;
+    int l1, r1, l2, r2; e_sides(a1, &l1, &r1); e_sides(a2, &l2, &r2);
+    if ((r = e_tlex(l1, l2))) return r; return e_tlex(r1, r2);
+}
+static void e_sort_lits(int nl, char *sg, int *at) {   /* insertion sort (E sorts with a total order up to equal literals) */
+    for (int i = 1; i < nl; i++) { char s0 = sg[i]; int a0 = at[i]; int j = i; while (j > 0 && e_eswlc(sg[j - 1], at[j - 1], s0, a0) > 0) { sg[j] = sg[j - 1]; at[j] = at[j - 1]; j--; } sg[j] = s0; at[j] = a0; }
+}
+static long e_cswlc(int c1, int c2) {   /* ClauseStructWeightLexCompare, without the final ident (the caller sorts stably) */
+    int p1 = 0, n1 = 0, p2 = 0, n2 = 0; long w1 = 0, w2 = 0;
+    for (int i = 0; i < C[c1].n; i++) { if (SG(c1, i)) p1++; else n1++; int l, r; e_sides(AT(c1, i), &l, &r); w1 += e_sw(l) + e_sw(r); }
+    for (int i = 0; i < C[c2].n; i++) { if (SG(c2, i)) p2++; else n2++; int l, r; e_sides(AT(c2, i), &l, &r); w2 += e_sw(l) + e_sw(r); }
+    long t1 = !n1 ? 0 : !p1 ? 2 : 1, t2 = !n2 ? 0 : !p2 ? 2 : 1, r;
+    if ((r = t1 - t2)) return r; if ((r = n1 - n2)) return r; if ((r = p1 - p2)) return r; if ((r = w1 - w2)) return r;
+    for (int i = 0; i < C[c1].n; i++) if ((r = e_eswc(SG(c1, i), AT(c1, i), SG(c2, i), AT(c2, i)))) return r;
+    for (int i = 0; i < C[c1].n; i++) if ((r = e_eswlc(SG(c1, i), AT(c1, i), SG(c2, i), AT(c2, i)))) return r;
+    return 0;
+}
+static double uq_term(int t) { if (ISVAR(t)) return 3.0; double w = 1; for (int i = 0; i < T[t].n; i++) w *= 5; for (int i = 0; i < T[t].n; i++) w += 2 * uq_term(ARG(t, i)); return w; }
+static double uq_clause(int c) {   /* E's UniqWeightCompute: a predicate atom P stands as P = $true, $true weighing 1 */
+    double w = 0; for (int i = 0; i < C[c].n; i++) { int a = AT(c, i); double x = ISEQ(a) ? uq_term(ARG(a, 0)) + uq_term(ARG(a, 1)) : uq_term(a) + 1; w += (SG(c, i) ? 7 : 11) * x; } return w; }
 static int INITFIRST; static int *INITLIST; static long NINITQ, CINITQ, INITQ;   /* --initfirst: every input clause is picked before any derived one (E's prefer_initial_clauses) */
 static ivec *URL; static int URLCAP;   /* per predicate * 2 + sign: active clauses with such a literal */
 static void urr_rec(int cur, int k) {
@@ -1861,11 +2074,17 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--features")) FEATURES = 1;
         else if (!strcmp(argv[i], "--lazy")) LAZY = 1;
         else if (!strcmp(argv[i], "--tgt")) { TGT = 1; if (i + 1 < argc && !strcmp(argv[i + 1], "2")) { TGT = 2; i++; } }
-        else if (!strcmp(argv[i], "--prec") && i + 1 < argc) { const char *m = argv[++i]; PRECF = !strcmp(m, "f"); if (strchr("orFh", m[0]) && m[0]) PRECM = m[0]; }
+        else if (!strcmp(argv[i], "--prec") && i + 1 < argc) { const char *m = argv[++i]; PRECF = !strcmp(m, "f"); if (strchr("orFhcm", m[0]) && m[0]) PRECM = m[0]; }
         else if (!strcmp(argv[i], "--lpo")) LPO = 1;
         else if (!strcmp(argv[i], "--unfold")) UNFOLD = 1;
         else if (!strcmp(argv[i], "--psel")) PSEL = 1;
+        else if (!strcmp(argv[i], "--symw") && i + 1 < argc) SYMW = argv[++i];
+        else if (!strcmp(argv[i], "--ecanon")) ECANON = 1;
+        else if (!strcmp(argv[i], "--kconst") && i + 1 < argc) { i++; KCONST = argv[i][0] == '1' ? 1 : 0; }
         else if (!strcmp(argv[i], "--initfirst")) INITFIRST = 1;
+        else if (!strcmp(argv[i], "--uord")) UORD = 1;
+        else if (!strcmp(argv[i], "--presat")) PRESAT = 1;
+        else if (!strcmp(argv[i], "--sos") && i + 1 < argc) SOSM = argv[++i][0];
         else if (!strcmp(argv[i], "--nwc") && i + 1 < argc) NWC = atof(argv[++i]);
         else if (!strcmp(argv[i], "--lrs")) LRS = 1;
         else if (!strcmp(argv[i], "--urr")) URR = 1;
@@ -1884,7 +2103,7 @@ int main(int argc, char **argv) {
             for (int j = i + 1; j < argc; j++) if (!strcmp(argv[j], "--eexact")) EEXACT = 1;   /* the weights are read here, so --eexact counts wherever it stands */
             if (!strcmp(h, "e")) h = "(1.ConjectureRelativeSymbolWeight(SimulateSOS,0.5,100,100,100,100,1.5,1.5,1),4.ConjectureRelativeSymbolWeight(ConstPrio,0.1,100,100,100,100,1.5,1.5,1.5),1.FIFOWeight(PreferProcessed),1.ConjectureRelativeSymbolWeight(PreferNonGoals,0.5,100,100,100,100,1.5,1.5,1),4.Refinedweight(SimulateSOS,3,2,2,1.5,2))";
             if (!eq_parse(h)) { fprintf(stderr, "bad --heur\n"); return 2; } }
-        else if (!strcmp(argv[i], "--kbow")) { KBOW = 1; if (i + 1 < argc && (!strcmp(argv[i + 1], "2") || !strcmp(argv[i + 1], "3"))) { KBOW = argv[i + 1][0] - '0'; i++; } }
+        else if (!strcmp(argv[i], "--kbow")) { KBOW = 1; if (i + 1 < argc && (!strcmp(argv[i + 1], "2") || !strcmp(argv[i + 1], "3") || !strcmp(argv[i + 1], "4"))) { KBOW = argv[i + 1][0] - '0'; i++; } }
         else if (!strcmp(argv[i], "--novarsup")) VARSUP = 0;
         else if (!strcmp(argv[i], "--noirr")) IRRON = 0;
         else if (!strcmp(argv[i], "--nobrefl")) BREFL = 0;
@@ -1926,10 +2145,29 @@ int main(int argc, char **argv) {
     }
     for (long i = 0; i < NINPUTS; i++) C[INPUTS[i]].ew = clause_ew(INPUTS[i]);
     if (PRECM == 'h') for (int f = 0; f < NSY; f++) if (f != EQ && SY[f].arity == 1 && SY[f].freq > HACKMAXU) HACKMAXU = SY[f].freq;
+    if (SYMW) {   /* --symw FILE: lines "W name weight rank" (E's own term-order weights and precedence ranks, as a debug
+                     build of E prints them); symbols not listed keep weight 1 and rank 0 */
+        FILE *fp = fopen(SYMW, "r"); if (!fp) die("cannot read --symw file");
+        char nm[4096]; long w, rk; for (int f = 0; f < NSY; f++) { SY[f].kw = 1; SY[f].prk = 0; }
+        while (fscanf(fp, " W %4095s %ld %ld%*[^\n]", nm, &w, &rk) == 3) for (int f = 0; f < NSY; f++) if (f != EQ && SY[f].nm < 0 && !strcmp(SY[f].name, nm)) { SY[f].kw = (int)w; SY[f].prk = (int)rk; }
+        fclose(fp); PRECM = 'x'; KBOW = 0;
+        for (int t = 0; t < NT; t++) { if (ISVAR(t)) continue; int w2 = SY[T[t].f].kw; for (int i = 0; i < T[t].n; i++) w2 = satadd(w2, T[ARG(t, i)].w); T[t].w = w2; }
+        for (int c = 0; c < NC; c++) { int w2 = 0; for (int i = 0; i < C[c].n; i++) w2 = satadd(w2, T[AT(c, i)].w); C[c].w = w2; }
+    }
     if (KBOW) {   /* E's invfreqrank: a rarer symbol weighs more in the term order (1 to 4); weights are set before search */
         int *ord = xmalloc(NSY * sizeof(int)), no = 0;
         for (int f = 0; f < NSY; f++) if (f != EQ && SY[f].nm < 0 && !SY[f].tg) ord[no++] = f;
         for (int i = 1; i < no; i++) { int x = ord[i], j = i; while (j > 0 && SY[ord[j - 1]].freq < SY[x].freq) { ord[j] = ord[j - 1]; j--; } ord[j] = x; }
+        if (KBOW == 4) {   /* E's "precedence" weights: 1 + the number of symbols below in the precedence, E's 21 internal
+                              symbols ($false, $eq, $not, ...) counted where E puts them: under invfreqhack $false sits above the
+                              constants and the rest, of frequency 0, above every other symbol but the most frequent unary one */
+            int top = -1; if (PRECM == 'h') for (int r = 0; r < no; r++) { int f = ord[r]; if (SY[f].arity == 1 && SY[f].freq == HACKMAXU) top = f; }
+            for (int r = 0; r < no; r++) {
+                int f = ord[r], below = 0; for (int q = 0; q < no; q++) if (q != r && prec_gt(f, ord[q])) below++;
+                if (PRECM == 'h' && SY[f].arity > 0) below += f == top ? 21 : 1;
+                SY[f].kw = SY[f].arity == 0 && KCONST == 1 ? 1 : 1 + below;
+            }
+        } else
         if (KBOW == 3) {   /* E's aritymax0: arity + 1, and the greatest function symbol, when unary, weighs 0 */
             ispred_init(); int top = -1;
             for (int r = 0; r < no; r++) { int f = ord[r]; SY[f].kw = SY[f].arity + 1; if (!is_pred(f) && (top < 0 || prec_gt(f, top))) top = f; }
@@ -1937,16 +2175,24 @@ int main(int argc, char **argv) {
         } else
         if (KBOW == 2) {   /* E's invfreqrank exactly: the most frequent symbols weigh 1, and each rarer frequency one more; constants 1 (to_const_weight 1) */
             int w = 0, fq = -1;
-            for (int r = 0; r < no; r++) { if (SY[ord[r]].freq != fq) { fq = SY[ord[r]].freq; w++; } SY[ord[r]].kw = SY[ord[r]].arity == 0 ? 1 : w; }
+            for (int r = 0; r < no; r++) { if (SY[ord[r]].freq != fq) { fq = SY[ord[r]].freq; w++; } SY[ord[r]].kw = SY[ord[r]].arity == 0 && KCONST != 0 ? 1 : w; }
         } else
         for (int r = 0; r < no; r++) SY[ord[r]].kw = 1 + (no > 1 ? (r * 3) / (no - 1) : 0);
         free(ord);
         for (int t = 0; t < NT; t++) { if (ISVAR(t)) continue; int w = SY[T[t].f].kw; for (int i = 0; i < T[t].n; i++) w = satadd(w, T[ARG(t, i)].w); T[t].w = w; }
         for (int c = 0; c < NC; c++) { int w = 0; for (int i = 0; i < C[c].n; i++) w = satadd(w, T[AT(c, i)].w); C[c].w = w; }
     }
+    if (ECANON) for (long i = 1; i < NINPUTS; i++) { int x = INPUTS[i]; long j = i; while (j > 0 && e_cswlc(INPUTS[j - 1], x) > 0) { INPUTS[j] = INPUTS[j - 1]; j--; } INPUTS[j] = x; }
+    if (UORD) {   /* stable insertion sort by E's Uniqweight; equal weights keep the file's order, as E's evaluation count does */
+        double *uw = xmalloc((NINPUTS + 1) * sizeof(double)); for (long i = 0; i < NINPUTS; i++) uw[i] = uq_clause(INPUTS[i]);
+        for (long i = 1; i < NINPUTS; i++) { int x = INPUTS[i]; double w = uw[i]; long j = i; while (j > 0 && uw[j - 1] > w) { INPUTS[j] = INPUTS[j - 1]; uw[j] = uw[j - 1]; j--; } INPUTS[j] = x; uw[j] = w; }
+        free(uw);
+    }
     for (long i = 0; i < NINPUTS && REFUTED < 0; i++) {
         int c = INPUTS[i]; if (C[c].n == 0) { REFUTED = c; break; }
         int s = simplify(c); if (s < 0) continue; if (C[s].n == 0) { REFUTED = s; break; }
+        C[s].init = 1;
+        if (UORD) C[s].age = i - NINPUTS - 1;   /* before every derived clause, in this order (ages of derived clauses start at 0) */
         C[s].st = 1; KEPT++; push_passive(s);
         if (INITFIRST) { GROW(INITLIST, NINITQ, CINITQ); INITLIST[NINITQ++] = s; }
     }
@@ -1970,11 +2216,31 @@ int main(int argc, char **argv) {
             int tot = 0; for (int k = 0; k < NEQ; k++) tot += EQS[k].ratio;
             long ph = pick++ % tot; int k = 0; while (ph >= EQS[k].ratio) { ph -= EQS[k].ratio; k++; }
             EQK = k; g = hpop(EH[k], &NEH[k], lesse);
+            /* with --eexact a queue's turn passes only on a clause still waiting, as E takes a chosen clause out of
+               every queue at once; otherwise an entry already used elsewhere ends the turn and shifts the rotation */
+            while (EEXACT && g >= 0 && C[g].st != 1) { EQK = k; g = hpop(EH[k], &NEH[k], lesse); }
             if (g < 0) g = hpop(HA, &NHA, lessa);
+            while (EEXACT && g >= 0 && C[g].st != 1) g = hpop(HA, &NHA, lessa);
         } else {
         long ph = pick++ % (RATIO + GOALPICKS + AGEPICKS);   /* GOALPICKS from the goal-first queue, RATIO by weight, AGEPICKS by age */
         g = ph < GOALPICKS ? hpop(HG, &NHG, lessg) : ph >= RATIO + GOALPICKS ? hpop(HA, &NHA, lessa) : hpop(HW, &NHW, lessw);
         if (g < 0) g = hpop(HW, &NHW, lessw);
+        }
+        if (g < 0 && PRESAT == 1) {   /* interreduction done: every surviving input back to the queues, in E's reset order */
+            PRESAT = 2; long n = 0; int *keep = xmalloc((NACT + 1) * sizeof(int));
+            if (NEQ && pick > 0) pick--;   /* E asks for a clause only while one waits: the empty ask that ended the interreduction does not turn the queues */
+            for (int grp = 0; grp < 4; grp++) for (long i = 0; i < NACT; i++) {
+                int a = ACT[i]; if (C[a].st != 2) continue;
+                int unit = C[a].n == 1, k;
+                if (!unit) k = 3; else if (!SG(a, 0)) k = 2;
+                else if (!ISEQ(AT(a, 0))) k = 0; else { int o = kbo(ARG(AT(a, 0), 0), ARG(AT(a, 0), 1)); k = (o == KGT || o == KLT) ? 0 : 1; }
+                if (k == grp) keep[n++] = a;
+            }
+            NACT = 0;   /* the indexes keep their entries, but they only use clauses that are active again */
+            if (NEQ) for (int k = 0; k < NEQ; k++) NEH[k] = 0;
+            NHA = NHW = NHG = 0;
+            for (long i = 0; i < n; i++) { int a = keep[i]; C[a].st = 1; C[a].age = AGE++; push_passive(a); }
+            free(keep); continue;
         }
         if (g < 0) break;   /* saturated, but with pruning that may lose completeness: no answer */
         if (C[g].st != 1) continue;
@@ -1995,6 +2261,7 @@ int main(int argc, char **argv) {
         }
         if (C[g].n == 1 && !ISLAB(g, 0)) add_unit(g);
         if (BACKON) backward(g);
+        if (PRESAT == 1) continue;   /* interreduction: simplification only */
         infer_self(g); flush();
         if (URR) { urr_given(g); flush(); }
         for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) {
