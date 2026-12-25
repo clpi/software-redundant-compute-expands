@@ -1,0 +1,40 @@
+{
+ "ands_A_sum": 5734,
+ "ands_shared_store": 3771,
+ "ands_swept_alone_sum": 5152,
+ "binary_mismatches": 0,
+ "binary_points": 2600,
+ "functions": 13,
+ "incremental": {
+  "nodes_seen": 13512,
+  "proved": 768,
+  "refuted": 55,
+  "sat_calls": 1619,
+  "strash_hits": 7512
+ },
+ "incremental_equals_scratch": true,
+ "proved": 12,
+ "refuted": [],
+ "route_B_refused_expected": {
+  "crc32.tick": "reads a table the program builds at run time"
+ },
+ "scratch_every_prefix": {
+  "sat_calls": 10180
+ },
+ "store_A_is_B": [
+  "md5.turn",
+  "md5.band",
+  "md5.shift",
+  "md5.slot",
+  "md5.pick",
+  "sha1.turn",
+  "sha1.band",
+  "sha1.step",
+  "sha256.turn",
+  "qoi.wrap",
+  "qoi.dist",
+  "qoi.slot"
+ ],
+ "store_binary_mismatches": 0,
+ "unproved": []
+}

@@ -1,0 +1,5 @@
+mutant fmod_drops_top_bit killed
+mutant lshr_one_short killed
+mutant sweep_trusts_signatures killed
+mutant table_off_by_one killed
+mutant phi_first_arm killed
