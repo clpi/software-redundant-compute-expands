@@ -250,6 +250,14 @@ def main():
     out = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--unfold"], capture_output=True, text=True).stdout
     good, note = prove(p, ["--unfold"])
     report("unfold_definition_checks", good and "unfolded 1" in out, note)
+    # E's contextual simplify-reflect (--csr): p(X) | q(X) active removes ~q(a) from r(a) | p(a) | ~q(a) when that
+    # clause is picked; the step is a resolution whose resolvent is the clause without the literal, and it checks
+    p = os.path.join(tmp, "csr.p")
+    open(p, "w").write("cnf(d, axiom, p(X) | q(X)).\ncnf(c, axiom, r(a) | p(a) | ~q(a)).\ncnf(e1, axiom, ~r(X) | w(X)).\n"
+                       "cnf(e2, axiom, ~p(X) | w(X)).\ncnf(g, negated_conjecture, ~w(a)).\n")
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--csr"], capture_output=True, text=True).stdout
+    good, note = prove(p, ["--csr"])
+    report("context_simplify_reflect_checks", good and "csr 1" in out, note)
     # a definition that duplicates its argument, nested 30 deep: unfolding walks shared terms once and stops at the limit
     p = os.path.join(tmp, "unfold_dup.p")
     nest = "a"
@@ -292,7 +300,8 @@ def main():
                   ["--heur", "(1.RelevanceLevelWeight2(PreferProcessed,0,1,2,1,1,1,200,200,2.5,9999.9,9999.9))", "--eexact"],
                   ["--heur", "e", "--eexact", "--presat", "--sos", "n", "--uord", "--ecanon", "--sel", "5", "--psel", "--kbow", "4", "--prec", "h"],
                   ["--heur", "(1.ConjectureTermPrefixWeight(ConstPrio,1,3,0.1,5,0,0.1,1,4),1.FIFOWeight(ConstPrio))", "--eexact", "--sos", "0"],
-                  ["--kbow", "4", "--prec", "c"], ["--kbow", "2", "--kconst", "g", "--prec", "m"], ["--heur", "e", "--eexact", "--initfirst", "--presat"]):
+                  ["--kbow", "4", "--prec", "c"], ["--kbow", "2", "--kconst", "g", "--prec", "m"], ["--heur", "e", "--eexact", "--initfirst", "--presat"],
+                  ["--csr"], ["--heur", "e", "--eexact", "--csr", "--sel", "5", "--psel", "--presat", "--uord", "--ecanon"]):
         q = os.path.join(tmp, "bg_" + "_".join(x.strip("-") for x in extra) + ".p")
         open(q, "w").write(PROBLEMS["boolean_group"])
         good, note = prove(q, extra)

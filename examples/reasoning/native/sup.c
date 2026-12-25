@@ -390,8 +390,26 @@ static int elig_from(int c, int i) { return C[c].sel < 0 ? SG(c, i) && EL(c, i) 
 static char NSG[4096]; static int NAT[4096]; static int NN;
 static int RESULT;   /* id of the last raw result, or -1 */
 static void push_lit(int sg, int at) { if (NN < 4096) { NSG[NN] = (char)sg; NAT[NN] = at; NN++; } }
+static int EORD;   /* under --eexact, set just before finish: 1 a resolvent, 2 a paramodulant (E's literal order, below) */
+static void e_order(int rule, int p1) {
+    /* E builds a resolvent as the literals of the clause with the negative literal, then those of the clause with
+       the positive one (P = $true paramodulated into ~P), and a paramodulant as the rewritten literal, the other
+       literals of the clause rewritten into, then those of the equation's clause; ClauseAlloc then puts the positive
+       literals first, each sign in that order */
+    char sg[4096]; int at[4096], n = 0;
+    if (EORD == 1 && rule == R_RES) { int k = C[p1].n - 1; for (int i = k; i < NN; i++) { sg[n] = NSG[i]; at[n++] = NAT[i]; } for (int i = 0; i < k && i < NN; i++) { sg[n] = NSG[i]; at[n++] = NAT[i]; } }
+    else for (int i = 0; i < NN; i++) { sg[n] = NSG[i]; at[n++] = NAT[i]; }
+    NN = 0;
+    for (int pass = 1; pass >= 0; pass--) for (int i = 0; i < n; i++) if ((sg[i] != 0) == pass) push_lit(sg[i], at[i]);
+}
+static int EPM;   /* EORD 2: index of the rewritten literal among those pushed */
 static int finish(char rule, int p1, int p2, int a, int b, int d, int e, const int *path, int plen) {
-    if (RMOVER || NN >= 4096) { inst_reset(); return -1; }
+    if (RMOVER || NN >= 4096) { inst_reset(); EORD = 0; return -1; }
+    if (EEXACT) {
+        if (EORD == 2 && EPM > 0 && EPM < NN) { char s0 = NSG[EPM]; int a0 = NAT[EPM]; for (int i = EPM; i > 0; i--) { NSG[i] = NSG[i - 1]; NAT[i] = NAT[i - 1]; } NSG[0] = s0; NAT[0] = a0; }
+        e_order(rule, p1);
+    }
+    EORD = 0;
     /* the clause is a set: a literal written twice is one literal */
     char sg[4096]; int at[4096], n = 0;
     for (int i = 0; i < NN; i++) { int dup = 0; for (int j = 0; j < n && !dup; j++) if (sg[j] == NSG[i] && at[j] == NAT[i]) dup = 1; if (!dup) { sg[n] = NSG[i]; at[n] = NAT[i]; n++; } }
@@ -532,7 +550,7 @@ static int is_assoc(int l, int r, int *f) {   /* f(f(X,Y),Z) = f(X,f(Y,Z)) */
 static void ac_detect(long nprob);
 static int subsumes(int s, int d);
 static int fsub_lookup(int d);
-static int simplify_(int c); static int NOFSUB;   /* set while a new clause is simplified under --eexact: E checks subsumption only when it picks a clause */
+static int simplify_(int c); static int NOFSUB; static int CSR; static int csr(int c); static void e_ssort(int c);   /* set while a new clause is simplified under --eexact: E checks subsumption only when it picks a clause */
 static int simplify(int c) {   /* the clause after simplification, or -1 when it goes; a simplified input clause is still one */
     char ini = C[c].init; int s = simplify_(c); if (s >= 0) C[s].init = ini; return s;
 }
@@ -582,6 +600,7 @@ static int simplify_(int c) {
     if (NOFSUB) {   /* E's rewriting still makes a literal P true by an active unit P' that matches it (P' -> $true) */
         for (int i = 0; i < C[c].n; i++) if (SG(c, i) && !ISEQ(AT(c, i)) && !ISLAB(c, i) && find_reflect(0, AT(c, i)) >= 0) { SUBSUMED++; return -1; }
     } else if (fsub_lookup(c)) { SUBSUMED++; return -1; }
+    else if (CSR && C[c].n > 1) { c = csr(c); if (EEXACT) e_ssort(c); }
     return c;
 }
 /* s subsumes d: one matching sends every literal of s to a literal of d of the same sign. The literals of
@@ -687,12 +706,12 @@ static void fsub_add(int c) {
     x->cl[x->ncl++] = c;
 }
 static long FSUB_PROBES;
-static int FS_D, FS_HIT;
+static int FS_D, FS_HIT, FS_WHO;   /* FS_WHO: the clause that subsumed, on a hit */
 static void dt_try_leaf(int nd) {
     dtnode *x = &DT[nd]; int w = 0;
     for (int q = 0; q < x->ncl && !FS_HIT; q++) {
         int a = x->cl[q]; if (C[a].st != 2) continue; x->cl[w++] = a;   /* drop clauses no longer active */
-        FSUB_PROBES++; if (subsumes(a, FS_D)) { FS_HIT = 1; for (int r = q + 1; r < x->ncl; r++) x->cl[w++] = x->cl[r]; }
+        FSUB_PROBES++; if (subsumes(a, FS_D)) { FS_HIT = 1; FS_WHO = a; for (int r = q + 1; r < x->ncl; r++) x->cl[w++] = x->cl[r]; }
     }
     x->ncl = w;
 }
@@ -810,7 +829,7 @@ static int find_reflect_dt(int sg, int at, int *found) {   /* 1: answered (unit 
     return 1;
 }
 static int fsub_lookup(int d) {
-    for (long i = 0; i < NDTBIG; i++) { int a = DTBIG[i]; if (C[a].st == 2 && subsumes(a, d)) return 1; }
+    for (long i = 0; i < NDTBIG; i++) { int a = DTBIG[i]; if (C[a].st == 2 && subsumes(a, d)) { FS_WHO = a; return 1; } }
     if (DTROOT < 0) return 0;
     FS_D = d; FS_HIT = 0;
     for (int i = 0; i < C[d].n && !FS_HIT; i++) {
@@ -821,13 +840,74 @@ static int fsub_lookup(int d) {
             else if (o == 0) q_flat(at);
             else { QS[QN] = T[at].f; QT[QN] = at; int me = QN++; q_flat(ARG(at, 1)); q_flat(ARG(at, 0)); QE[me] = QN; }
             if (QOVER) {   /* too long to walk: try every active clause */
-                for (long k = 0; k < NACT && !FS_HIT; k++) { int a = ACT[k]; if (C[a].st == 2 && subsumes(a, d)) FS_HIT = 1; }
+                for (long k = 0; k < NACT && !FS_HIT; k++) { int a = ACT[k]; if (C[a].st == 2 && subsumes(a, d)) { FS_HIT = 1; FS_WHO = a; } }
                 break;
             }
             dt_gen(root, 0);
         }
     }
     return FS_HIT;
+}
+
+/* --csr: E's contextual simplify-reflect (ClauseContextualSimplifyReflect, on the clause it picks): literal L of c
+   goes when an active clause D subsumes c with L negated. The step is a resolution of c's L with the literal k of D
+   that matches its negation; it is taken only when the resolvent is c without L (D's other literals all fall onto
+   literals of c and the unifier only renames c's variables), so the checker's own resolution gives that clause.
+   The literals are tried from the last to the first, as E pops them. */
+static long CSRN;
+static int VMARK[MAXV], VMSTAMP;
+static int nvars_in(int t, int n) { if (ISVAR(t)) { int v = VNO(t); if (v < MAXV && VMARK[v] != VMSTAMP) { VMARK[v] = VMSTAMP; n++; } return n; } if (T[t].gr) return n; for (int i = 0; i < T[t].n; i++) n = nvars_in(ARG(t, i), n); return n; }
+static int csr_one(int c, int i) {
+    if (ISLAB(c, i)) return -1;
+    int sg0 = SG(c, i); LS[C[c].l0 + i] = (char)!sg0;
+    int hit = fsub_lookup(c) ? FS_WHO : -1;
+    LS[C[c].l0 + i] = (char)sg0;
+    if (hit < 0 || hit == c || C[hit].st != 2) return -1;
+    int D = hit, n = C[c].n, a = AT(c, i);
+    VMSTAMP++; int vc = 0; for (int j = 0; j < n; j++) if (j != i) vc = nvars_in(AT(c, j), vc);
+    for (int k = 0; k < C[D].n; k++) {
+        if (SG(D, k) == sg0 || ISLAB(D, k)) continue;
+        int b = AT(D, k); if (T[b].f != T[a].f) continue;
+        int m = NTR, ok = unify(a, 0, b, 1);   /* the checker's order: the literal of D as it stands, then flipped */
+        if (!ok && ISEQ(a)) { undo_to(m); ok = unify(ARG(a, 0), 0, ARG(b, 1), 1) && unify(ARG(a, 1), 0, ARG(b, 0), 1); }
+        if (ok) {
+            NN = 0; int good = 1, wsame = 1;
+            for (int j = 0; j < n; j++) if (j != i) { int t = inst(AT(c, j), 0); if (T[t].w != T[AT(c, j)].w) wsame = 0; push_lit(SG(c, j), t); }
+            if (!wsame || RMN != vc) good = 0;   /* a variable of c bound to a term, or two of them made one */
+            int base = NN;
+            for (int j = 0; j < C[D].n && good; j++) if (j != k) {
+                int t = inst(AT(D, j), 1), f = 0;
+                for (int q = 0; q < base && !f; q++) if (NSG[q] == SG(D, j) && NAT[q] == t) f = 1;
+                if (!f) good = 0; else push_lit(SG(D, j), t);
+            }
+            if (good) { int nc = finish(R_RES, c, D, i, k, 0, 0, NULL, 0); undo_to(m); if (nc < 0) return -1; GENERATED--; return nc; }
+            inst_reset();
+        }
+        undo_to(m);
+    }
+    return -1;
+}
+/* E's ClauseSubsumeOrderSortLits, which it applies to a picked clause after contextual simplify-reflect and before
+   it selects: positive literals first, then equations before predicates, predicates by descending symbol number,
+   then descending standard weight (a symbol 2, a variable 1, $true for a predicate's right side), ties in the order
+   the clause had. Done in place, before the clause is ever a parent; sorting a sorted clause changes nothing. */
+static int e_stdw(int t) { if (ISVAR(t)) return 1; int w = 2; for (int i = 0; i < T[t].n; i++) w += e_stdw(ARG(t, i)); return w; }
+static void e_ssort(int c) {
+    int n = C[c].n; if (n < 2 || n > 4096) return;
+    static long key[4096][4]; static int ix[4096];
+    for (int i = 0; i < n; i++) {
+        int at = AT(c, i), eq = ISEQ(at);
+        key[i][0] = SG(c, i) ? 0 : 1; key[i][1] = eq ? 0 : 1; key[i][2] = eq ? 0 : -(long)T[at].f;
+        key[i][3] = -(long)(eq ? e_stdw(ARG(at, 0)) + e_stdw(ARG(at, 1)) : e_stdw(at) + 2); ix[i] = i;
+    }
+    for (int i = 1; i < n; i++) { int x = ix[i], j = i; while (j > 0) { int y = ix[j - 1], k = 0; while (k < 4 && key[y][k] == key[x][k]) k++; if (k == 4 || key[y][k] < key[x][k]) break; ix[j] = y; j--; } ix[j] = x; }
+    char sg[4096], le[4096]; int at[4096];
+    for (int i = 0; i < n; i++) { sg[i] = SG(c, ix[i]); at[i] = AT(c, ix[i]); le[i] = EL(c, ix[i]); }
+    for (int i = 0; i < n; i++) { LS[C[c].l0 + i] = sg[i]; LA[C[c].l0 + i] = at[i]; LE[C[c].l0 + i] = le[i]; }
+}
+static int csr(int c) {
+    for (int i = C[c].n - 1; i >= 0 && C[c].n > 1 && !HALT; i--) { int nc = csr_one(c, i); if (nc >= 0) { CSRN++; c = nc; } }
+    return c;
 }
 
 /* ---------------- passive queues */
@@ -1299,7 +1379,7 @@ static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
                 for (int k = 0; k < C[y].n; k++) push_lit(SG(y, k), k == j ? inst_rep(AT(y, k), 1, PSTK, depth, r, 0) : inst(AT(y, k), 1));
                 if (SIMPM) { int u = inst(t, 1), v = inst(r, 0); for (int k = 0; k < NN; k++) NAT[k] = rep_all(NAT[k], u, v); }   /* --simul: every occurrence of the rewritten instance goes at once (E's simultaneous paramodulation) */
                 for (int k = 0; k < C[x].n; k++) if (k != i) push_lit(SG(x, k), inst(AT(x, k), 0));
-                int nc = finish(R_SUP, x, y, i, j, d, 0, PSTK, depth); if (nc >= 0 && SIMPM) C[nc].sim = 1;
+                EORD = 2; EPM = j; int nc = finish(R_SUP, x, y, i, j, d, 0, PSTK, depth); if (nc >= 0 && SIMPM) C[nc].sim = 1;
                 keep(nc);
             }
         }
@@ -1310,24 +1390,26 @@ static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
         PSTK[depth] = k; sup_pos(x, i, d, y, j, ARG(t, k), depth + 1);
     }
 }
+static int IPI = -1, IPJ = -1;   /* --eexact: infer_pair only from literal IPI of x, only into literal IPJ of y */
 static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, y in bank 1 */
     for (int i = 0; i < C[x].n && (REFUTED < 0 && !HALT); i++) {
-        if (!elig_from(x, i)) continue;
+        if (!elig_from(x, i) || (IPI >= 0 && i != IPI)) continue;
         int a = AT(x, i);
         if (ISEQ(a)) {
-            for (int d = 0; d < 2; d++) {
+            for (int dd = 0; dd < 2; dd++) {
+                int d = EEXACT ? 1 - dd : dd;   /* E pops the right side's position first */
                 int l = ARG(a, d), r = ARG(a, 1 - d); if (kbo(r, l) == KGT || (ISVAR(l) && (!VARSUP || occurs_in(l, r)))) continue;   /* a variable side too (X = Y, X = c) */
-                for (int j = 0; j < C[y].n; j++) if (elig_into(y, j)) sup_pos(x, i, d, y, j, AT(y, j), 0);
+                for (int j = 0; j < C[y].n; j++) if (elig_into(y, j) && (IPJ < 0 || j == IPJ)) sup_pos(x, i, d, y, j, AT(y, j), 0);
             }
         } else {
             for (int j = 0; j < C[y].n && (REFUTED < 0 && !HALT); j++) {
-                if (SG(y, j) || !elig_into(y, j) || T[AT(y, j)].f != T[a].f) continue;
+                if (SG(y, j) || !elig_into(y, j) || T[AT(y, j)].f != T[a].f || (IPJ >= 0 && j != IPJ)) continue;
                 int m = NTR;
                 if (unify(a, 0, AT(y, j), 1) && (!SMAX || (smax_ok(x, 0, i) && (C[y].sel >= 0 || smax_ok(y, 1, j))))) {
                     NN = 0;
                     for (int k = 0; k < C[x].n; k++) if (k != i) push_lit(SG(x, k), inst(AT(x, k), 0));
                     for (int k = 0; k < C[y].n; k++) if (k != j) push_lit(SG(y, k), inst(AT(y, k), 1));
-                    keep(finish(R_RES, x, y, i, j, 0, 0, NULL, 0));
+                    EORD = 1; keep(finish(R_RES, x, y, i, j, 0, 0, NULL, 0));
                 }
                 undo_to(m);
             }
@@ -1335,14 +1417,15 @@ static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, 
     }
 }
 static void infer_self(int g) {
+    for (int pass = EEXACT ? 0 : 2; pass < 3; pass++)   /* E: all factors (pass 0), then equality resolvents (pass 1) */
     for (int j = 0; j < C[g].n && (REFUTED < 0 && !HALT); j++) {
         int a = AT(g, j);
-        if (!SG(g, j) && ISEQ(a) && elig_into(g, j)) {   /* equality resolution */
+        if (pass != 0 && !SG(g, j) && ISEQ(a) && elig_into(g, j)) {   /* equality resolution */
             int m = NTR;
             if (unify(ARG(a, 0), 0, ARG(a, 1), 0)) { NN = 0; for (int k = 0; k < C[g].n; k++) if (k != j) push_lit(SG(g, k), inst(AT(g, k), 0)); keep(finish(R_EQRES, g, -1, j, 0, 0, 0, NULL, 0)); }
             undo_to(m);
         }
-        if (!elig_from(g, j)) continue;
+        if (pass == 1 || !elig_from(g, j)) continue;
         for (int k = 0; k < C[g].n && (REFUTED < 0 && !HALT); k++) {
             if (k == j || !SG(g, k)) continue; int b = AT(g, k);
             if (T[b].f == T[a].f) {   /* factoring */
@@ -2080,6 +2163,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--psel")) PSEL = 1;
         else if (!strcmp(argv[i], "--symw") && i + 1 < argc) SYMW = argv[++i];
         else if (!strcmp(argv[i], "--ecanon")) ECANON = 1;
+        else if (!strcmp(argv[i], "--csr")) CSR = 1;
         else if (!strcmp(argv[i], "--kconst") && i + 1 < argc) { i++; KCONST = argv[i][0] == '1' ? 1 : 0; }
         else if (!strcmp(argv[i], "--initfirst")) INITFIRST = 1;
         else if (!strcmp(argv[i], "--uord")) UORD = 1;
@@ -2264,6 +2348,13 @@ int main(int argc, char **argv) {
         if (PRESAT == 1) continue;   /* interreduction: simplification only */
         infer_self(g); flush();
         if (URR) { urr_given(g); flush(); }
+        if (EEXACT) {   /* E: g's equations into every processed clause (g's literals from the last), then every
+                           processed clause into g (again from g's last literal) */
+            for (int li = C[g].n - 1; li >= 0; li--) { IPI = li; for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) { int a = ACT[i]; if (C[a].st != 2) continue; infer_pair(g, a); flush(); } }
+            IPI = -1;
+            for (int lj = C[g].n - 1; lj >= 0; lj--) { IPJ = lj; for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) { int a = ACT[i]; if (C[a].st != 2 || a == g) continue; infer_pair(a, g); flush(); } }
+            IPJ = -1;
+        } else
         for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) {
             int a = ACT[i]; if (C[a].st != 2) continue;
             infer_pair(g, a); flush();
@@ -2287,9 +2378,9 @@ int main(int argc, char **argv) {
     }
     if (REFUTED >= 0) {
         long n = write_proof(out, REFUTED);
-        printf("%% SZS status Unsatisfiable\n%% engine sup\n%% lemmas_loaded %d\n", NLEM); printf("%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld splits %ld names %d sat %ld lrsdrop %ld urr %ld unfolded %ld acdel %ld acres %ld\n", secs, GIVEN, KEPT, GENERATED, n, NSPLITS, NNM, NSATCALLS, LRSDROP, URRN, UNFOLDN, ACDEL, ACRES);
+        printf("%% SZS status Unsatisfiable\n%% engine sup\n%% lemmas_loaded %d\n", NLEM); printf("%% secs %.4f given %ld kept %ld generated %ld proof_steps %ld splits %ld names %d sat %ld lrsdrop %ld urr %ld unfolded %ld acdel %ld acres %ld csr %ld\n", secs, GIVEN, KEPT, GENERATED, n, NSPLITS, NNM, NSATCALLS, LRSDROP, URRN, UNFOLDN, ACDEL, ACRES, CSRN);
     } else {
-        printf("%% SZS status %s\n%% secs %.4f given %ld kept %ld generated %ld splits %ld names %d sat %ld satbudget %ld frozen %ld lrsdrop %ld urr %ld unfolded %ld acdel %ld acres %ld\n", timeout ? "Timeout" : "GaveUp", secs, GIVEN, KEPT, GENERATED, NSPLITS, NNM, NSATCALLS, NSATBUDGET, NFROZ, LRSDROP, URRN, UNFOLDN, ACDEL, ACRES);
+        printf("%% SZS status %s\n%% secs %.4f given %ld kept %ld generated %ld splits %ld names %d sat %ld satbudget %ld frozen %ld lrsdrop %ld urr %ld unfolded %ld acdel %ld acres %ld csr %ld\n", timeout ? "Timeout" : "GaveUp", secs, GIVEN, KEPT, GENERATED, NSPLITS, NNM, NSATCALLS, NSATBUDGET, NFROZ, LRSDROP, URRN, UNFOLDN, ACDEL, ACRES, CSRN);
     }
     return 0;
 }
