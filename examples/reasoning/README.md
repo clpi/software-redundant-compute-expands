@@ -361,7 +361,12 @@ searches, and sup did not. Now:
 - `--kbow 2` gives symbols E's exact `invfreqrank` weights (the most frequent symbols weigh 1, each rarer
   frequency one more, constants 1); `--kbow` stays the earlier 1-to-4 version. `--psel` is E's P-selection
   (with SelectComplex's last branch, every positive literal is selected too), `--initfirst` is E's
-  `prefer_initial_clauses`.
+  `prefer_initial_clauses`. `--uord` puts the input clauses into the queues in E's Uniqweight order
+  (lightest first, ties in file order), as E does before it starts, so the age queue and every weight tie
+  follow E's order and not the file's. On FLD070-4, with one fixed E heuristic on both sides, sup took the
+  file's 4- and 6-literal axioms first, then their 7- and 8-literal resolvents, and made about 245 clauses
+  per given clause to E's 24. With `--uord` it takes 143 given clauses to E's 130 and proves it in 0.05 s.
+  On 60 development problems under that heuristic, sup goes from 35 to 40 proofs, E has 38.
 - From Vampire's options, found by switching them off one at a time on the problems only Vampire solved:
   `--tgt 2` (goal definitions over variables: a goal subterm with variables gets `sF(X1..Xk)`, the new
   symbols lowest in the precedence, so `t -> sF(..)` orients), `--lpo` (a memoized lexicographic path

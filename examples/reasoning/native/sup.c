@@ -1803,6 +1803,10 @@ static void sat_update(void) {
    but one of its literals (predicate literals only) gives that literal as a unit; written as a chain of
    binary resolution steps, so the checker checks each. A new unit tries again the clauses it can resolve with. */
 static int URR; static long URRN, URRBUD;
+static int UORD;   /* --uord: input clauses enter the queues in E's Uniqweight order (lightest first), so their ages and ties follow E's, not the file's */
+static double uq_term(int t) { if (ISVAR(t)) return 3.0; double w = 1; for (int i = 0; i < T[t].n; i++) w *= 5; for (int i = 0; i < T[t].n; i++) w += 2 * uq_term(ARG(t, i)); return w; }
+static double uq_clause(int c) {   /* E's UniqWeightCompute: a predicate atom P stands as P = $true, $true weighing 1 */
+    double w = 0; for (int i = 0; i < C[c].n; i++) { int a = AT(c, i); double x = ISEQ(a) ? uq_term(ARG(a, 0)) + uq_term(ARG(a, 1)) : uq_term(a) + 1; w += (SG(c, i) ? 7 : 11) * x; } return w; }
 static int INITFIRST; static int *INITLIST; static long NINITQ, CINITQ, INITQ;   /* --initfirst: every input clause is picked before any derived one (E's prefer_initial_clauses) */
 static ivec *URL; static int URLCAP;   /* per predicate * 2 + sign: active clauses with such a literal */
 static void urr_rec(int cur, int k) {
@@ -1866,6 +1870,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--unfold")) UNFOLD = 1;
         else if (!strcmp(argv[i], "--psel")) PSEL = 1;
         else if (!strcmp(argv[i], "--initfirst")) INITFIRST = 1;
+        else if (!strcmp(argv[i], "--uord")) UORD = 1;
         else if (!strcmp(argv[i], "--nwc") && i + 1 < argc) NWC = atof(argv[++i]);
         else if (!strcmp(argv[i], "--lrs")) LRS = 1;
         else if (!strcmp(argv[i], "--urr")) URR = 1;
@@ -1944,9 +1949,15 @@ int main(int argc, char **argv) {
         for (int t = 0; t < NT; t++) { if (ISVAR(t)) continue; int w = SY[T[t].f].kw; for (int i = 0; i < T[t].n; i++) w = satadd(w, T[ARG(t, i)].w); T[t].w = w; }
         for (int c = 0; c < NC; c++) { int w = 0; for (int i = 0; i < C[c].n; i++) w = satadd(w, T[AT(c, i)].w); C[c].w = w; }
     }
+    if (UORD) {   /* stable insertion sort by E's Uniqweight; equal weights keep the file's order, as E's evaluation count does */
+        double *uw = xmalloc((NINPUTS + 1) * sizeof(double)); for (long i = 0; i < NINPUTS; i++) uw[i] = uq_clause(INPUTS[i]);
+        for (long i = 1; i < NINPUTS; i++) { int x = INPUTS[i]; double w = uw[i]; long j = i; while (j > 0 && uw[j - 1] > w) { INPUTS[j] = INPUTS[j - 1]; uw[j] = uw[j - 1]; j--; } INPUTS[j] = x; uw[j] = w; }
+        free(uw);
+    }
     for (long i = 0; i < NINPUTS && REFUTED < 0; i++) {
         int c = INPUTS[i]; if (C[c].n == 0) { REFUTED = c; break; }
         int s = simplify(c); if (s < 0) continue; if (C[s].n == 0) { REFUTED = s; break; }
+        if (UORD) C[s].age = i - NINPUTS - 1;   /* before every derived clause, in this order (ages of derived clauses start at 0) */
         C[s].st = 1; KEPT++; push_passive(s);
         if (INITFIRST) { GROW(INITLIST, NINITQ, CINITQ); INITLIST[NINITQ++] = s; }
     }

@@ -286,7 +286,7 @@ def main():
     # the other new options each still refute the group problem with a proof that checks
     for extra in (["--lpo"], ["--prec", "o"], ["--prec", "r"], ["--prec", "F"], ["--nwc", "3"], ["--lrs"], ["--urr"],
                   ["--kbow", "2", "--prec", "f"], ["--psel", "--sel", "5", "--heur", "e"], ["--initfirst", "--heur", "e"],
-                  ["--age", "3", "--ratio", "1"], ["--ac"], ["--simul"], ["--smax"], ["--smax", "--simul", "--sel", "5"], ["--prec", "h", "--kbow", "3"],
+                  ["--age", "3", "--ratio", "1"], ["--ac"], ["--simul"], ["--smax"], ["--smax", "--simul", "--sel", "5"], ["--uord"], ["--uord", "--heur", "e"], ["--prec", "h", "--kbow", "3"],
                   ["--heur", "(1.Diversityweight(ConstPrio,1,1,1.5,1,1,-2,-2,0,0))", "--eexact"],
                   ["--heur", "(1.StaggeredWeight(ConstPrio,2),1.SymbolTypeweight(ConstPrio,10,7,-2,5,9999.9,2,1.5))", "--eexact"],
                   ["--heur", "(1.RelevanceLevelWeight2(PreferProcessed,0,1,2,1,1,1,200,200,2.5,9999.9,9999.9))", "--eexact"]):
@@ -314,6 +314,19 @@ def main():
                        "cnf(g, negated_conjecture, f(a, f(b, c)) != f(c, f(a, b))).\n")
     good, note = prove(p, ["--ac"])
     report("ac_problem_checks", good, note)
+    # --uord: input clauses enter the queues in E's Uniqweight order, so an age-only queue takes the
+    # lightest input first (here the unit q(a), last in the file), not the file's first clause
+    p = os.path.join(tmp, "uord.p")
+    open(p, "w").write("cnf(a1, axiom, p(X, Y, Z) | ~p(Y, X, Z) | ~r(X)).\ncnf(a2, axiom, ~q(X) | r(X)).\n"
+                       "cnf(g, negated_conjecture, ~r(a)).\ncnf(u, axiom, q(a)).\n")
+    firsts = {}
+    for extra in ([], ["--uord"]):
+        r = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--heur", "(1.FIFOWeight(ConstPrio))", "--eexact", *extra],
+                           capture_output=True, text=True, timeout=60, env={**os.environ, "SUP_TRACE": "1"})
+        firsts[bool(extra)] = next((l for l in r.stderr.splitlines() if l.startswith("given 0 ")), "")
+    report("uniqweight_input_order", firsts[True].endswith("+q(a) ") and not firsts[False].endswith("+q(a) "), str(firsts))
+    good, note = prove(p, ["--uord"])
+    report("uniqweight_input_order_checks", good, note)
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
 
