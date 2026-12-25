@@ -1,0 +1,71 @@
+{
+ "abc_on_composed": {
+  "ands": 2469,
+  "error": null,
+  "proved": true,
+  "s": 30.8
+ },
+ "composed": {
+  "ands": 2588,
+  "proved": true
+ },
+ "per_function_after_sharing": {
+  "crc32.tick": {
+   "ands": 198,
+   "by": "crc32.tick"
+  },
+  "md5.band": {
+   "ands": 493,
+   "by": "md5.band"
+  },
+  "md5.pick": {
+   "ands": 228,
+   "by": "md5.pick"
+  },
+  "md5.shift": {
+   "ands": 19,
+   "by": "md5.shift"
+  },
+  "md5.slot": {
+   "ands": 29,
+   "by": "md5.slot"
+  },
+  "md5.turn": {
+   "ands": 512,
+   "by": "md5.turn"
+  },
+  "qoi.dist": {
+   "ands": 0,
+   "by": "qoi.dist"
+  },
+  "qoi.slot": {
+   "ands": 213,
+   "by": "qoi.slot"
+  },
+  "qoi.wrap": {
+   "ands": 0,
+   "by": "qoi.wrap"
+  },
+  "sha1.band": {
+   "ands": 424,
+   "by": "sha1.band"
+  },
+  "sha1.step": {
+   "ands": 14,
+   "by": "sha1.step"
+  },
+  "sha1.turn": {
+   "ands": 512,
+   "by": "sha1.turn"
+  },
+  "sha256.turn": {
+   "ands": 506,
+   "by": "sha256.turn"
+  }
+ },
+ "shared_floor": {
+  "ands": 2469,
+  "by": "abc_on_composed"
+ },
+ "sum_per_function": 3148
+}

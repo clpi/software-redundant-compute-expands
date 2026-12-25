@@ -32,7 +32,7 @@ qoi.slot: binary 200 points, 0 mismatches
  "binary_points": 2600,
  "functions": 13,
  "incremental": {
-  "cpu_s": 0.32,
+  "cpu_s": 0.37,
   "nodes_seen": 13512,
   "proved": 768,
   "refuted": 55,
@@ -46,7 +46,7 @@ qoi.slot: binary 200 points, 0 mismatches
   "crc32.tick": "reads a table the program builds at run time"
  },
  "scratch_every_prefix": {
-  "cpu_s": 1.9,
+  "cpu_s": 2.57,
   "sat_calls": 10180
  },
  "store_A_is_B": [
