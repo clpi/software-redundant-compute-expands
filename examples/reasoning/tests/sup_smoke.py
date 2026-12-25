@@ -131,6 +131,30 @@ def main():
         t0 = time.time()
         subprocess.run([exe, p, "--limit", "2", *extra], capture_output=True, text=True, timeout=60)
         report("doubling_terms_on_time" + ("_heur_e" if extra else ""), time.time() - t0 < 4, f"{time.time() - t0:.1f} s")
+    # the same with f commutative and associative under --ac (AC chains of shared terms are not unfolded
+    # without bound) and with simultaneous paramodulation (shared subterms are visited once per step)
+    p = os.path.join(tmp, "dblac.p")
+    open(p, "w").write("cnf(a1, axiom, p(a)).\ncnf(a2, axiom, ~p(X) | p(f(X,X))).\ncnf(c, axiom, f(X, Y) = f(Y, X)).\n"
+                       "cnf(s, axiom, f(f(X, Y), Z) = f(X, f(Y, Z))).\ncnf(e, axiom, g(X) = X | p(f(X, X))).\ncnf(g, negated_conjecture, ~q(a)).\n")
+    for extra in (["--ac"], ["--simul"], ["--ac", "--simul"]):
+        t0 = time.time()
+        subprocess.run([exe, p, "--limit", "2", *extra], capture_output=True, text=True, timeout=60)
+        report("doubling_terms_on_time_" + "_".join(x.strip("-") for x in extra), time.time() - t0 < 4, f"{time.time() - t0:.1f} s")
+    # resolution binds X26 to a term of 2^26 leaves held as 27 shared terms; under --ac its AC normal form
+    # is not unfolded past 4096 leaves (it took more than 20 s at --limit 2 before), nor rescanned by --simul
+    n = 26
+    xs, fs = ",".join(f"X{i}" for i in range(1, n + 1)), ",".join(f"f(X{i - 1},X{i - 1})" for i in range(1, n + 1))
+    ys = ",".join(f"Y{i}" for i in range(1, n + 1))
+    p = os.path.join(tmp, "dblac2.p")
+    open(p, "w").write(f"cnf(c1, axiom, ~e({xs},{fs}) | f(X{n},b) = a).\ncnf(c2, axiom, e({ys},{ys})).\n"
+                       "cnf(c, axiom, f(X, Y) = f(Y, X)).\ncnf(s, axiom, f(f(X, Y), Z) = f(X, f(Y, Z))).\ncnf(g, negated_conjecture, ~q(a)).\n")
+    for extra in (["--ac"], ["--simul"]):
+        t0 = time.time()
+        try:
+            subprocess.run([exe, p, "--limit", "2", *extra], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+        report("shared_doubling_term_on_time_" + extra[0].strip("-"), time.time() - t0 < 10, f"{time.time() - t0:.1f} s")
     # E's clause choice (--heur e, and a definition with other weight functions) and E's literal selections
     p = os.path.join(tmp, "cd.p")
     open(p, "w").write("cnf(cd, axiom, ~t(equivalent(X,Y)) | ~t(X) | t(Y)).\n"
