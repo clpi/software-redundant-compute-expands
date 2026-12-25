@@ -26,7 +26,24 @@ for m in fmod_drops_top_bit lshr_one_short sweep_trusts_signatures table_off_by_
   echo "mutant $m killed" | tee -a "$OUT/mutants.txt.new"
 done
 mv "$OUT/mutants.txt.new" "$OUT/mutants.txt"
+# the floor: committed circuits (floor/, chosen by floor.py with ABC) re-proved against this run
+python3 -I "$here/verify.py" "$here/floor" "$OUT" | tee "$OUT/floor.txt"
+grep -q "^FLOOR PASS" "$OUT/floor.txt"
+# control: a floor circuit with one output flipped must fail the re-proof
+bad="$(mktemp -d)"; cp "$here"/floor/*.aig "$bad/"
+python3 - "$bad/md5.turn.aig" <<'PY'
+import sys
+p = sys.argv[1]; d = bytearray(open(p, "rb").read())
+first = d.index(b"\n") + 1; end = d.index(b"\n", first)
+d[first:end] = str(int(d[first:end]) ^ 1).encode()
+open(p, "wb").write(bytes(d))
+PY
+if python3 -I "$here/verify.py" "$bad" "$OUT" > /dev/null 2>&1; then echo "MUTANT flipped_floor_output SURVIVED"; exit 1; fi
+echo "mutant flipped_floor_output killed" | tee -a "$OUT/mutants.txt"
+python3 -I "$here/verify.py" "$here/floor" "$OUT" > /dev/null  # restore floor_verify.jsonl
+# optional: regenerate the floor with ABC (time-bounded search, so it can differ run to run)
+if [ -n "${ABC:-}" ]; then python3 -I "$here/floor.py" "$ABC" "$OUT" "${ABC_T:-30}" | tee "$OUT/floor_regen.txt"; fi
 clang --version | head -1 > "$OUT/tools.txt"
 python3 -c "import pysat; print('python-sat', pysat.__version__)" >> "$OUT/tools.txt"
-( cd "$OUT" && sha256sum aig_selftest.txt prec.txt wide.jsonl wide_summary.json mutants.txt > SHA256SUMS )
+( cd "$OUT" && sha256sum aig_selftest.txt prec.txt wide.jsonl wide_summary.json mutants.txt floor_verify.jsonl aig/*.aig > SHA256SUMS )
 echo "ALL PASS"

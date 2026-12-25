@@ -234,6 +234,84 @@ class AIG:
         return cls, lit
 
 
+def write_aig(g, path, outs):
+    """Binary AIGER of the cone of `outs` (literals of g): inputs in node order, with names."""
+    cone = g._cone([l >> 1 for l in outs])
+    ins = [n for n in cone if g.kind[n] == "input"]
+    ands = [n for n in cone if g.kind[n] == "and"]
+    var = {0: 0}
+    for n in ins + ands:
+        var[n] = len(var)
+    L = lambda l: 2 * var[l >> 1] + (l & 1)
+    head = f"aig {len(var) - 1} {len(ins)} 0 {len(outs)} {len(ands)}\n" + "".join(f"{L(l)}\n" for l in outs)
+    body = bytearray()
+    def enc(x):
+        while x >= 0x80:
+            body.append((x & 0x7F) | 0x80); x >>= 7
+        body.append(x)
+    for n in ands:
+        lhs = 2 * var[n]
+        a, b = sorted((L(g.fanin[n][0]), L(g.fanin[n][1])), reverse=True)
+        enc(lhs - a); enc(a - b)
+    sym = "".join(f"i{i} {g.names[n]}\n" for i, n in enumerate(ins))
+    open(path, "wb").write(head.encode() + bytes(body) + sym.encode())
+    return [g.names[n] for n in ins]
+
+
+def parse_aig(path):
+    """Binary AIGER -> (num inputs, output literals, [(lhs, rhs0, rhs1)], input names or None)."""
+    data = open(path, "rb").read()
+    pos = data.index(b"\n")
+    M, I, Lt, O, A = map(int, data[:pos].split()[1:6])
+    if Lt:
+        raise ValueError("latches not expected")
+    outs = []
+    for _ in range(O):
+        nxt = data.index(b"\n", pos + 1)
+        outs.append(int(data[pos + 1:nxt])); pos = nxt
+    pos += 1
+    def dec():
+        nonlocal pos
+        x, sh = 0, 0
+        while True:
+            c = data[pos]; pos += 1
+            x |= (c & 0x7F) << sh
+            if not c & 0x80:
+                return x
+            sh += 7
+    ands = []
+    for k in range(A):
+        lhs = 2 * (I + 1 + k)
+        a = lhs - dec(); b = a - dec()
+        ands.append((lhs, a, b))
+    names = {}
+    for line in data[pos:].decode(errors="replace").split("\n"):
+        if line.startswith("i") and " " in line:
+            k, nm = line.split(" ", 1)
+            if k[1:].isdigit():
+                names[int(k[1:])] = nm
+    return I, outs, ands, ([names.get(i) for i in range(I)] if len(names) == I else None)
+
+
+def read_aig(g, path, input_lits=None, by_name=None):
+    """Read a binary AIGER file into g. Inputs bind by position to input_lits, or by the file's
+    symbol table to by_name (name -> literal). Returns the output literals in g."""
+    I, outs, ands, names = parse_aig(path)
+    if by_name is not None:
+        if names is None:
+            raise ValueError(f"{path}: no input names")
+        input_lits = [by_name[n] for n in names]
+    if I != len(input_lits):
+        raise ValueError(f"{path}: {I} inputs, expected {len(input_lits)}")
+    lit = {0: F, 1: T}
+    for i in range(I):
+        lit[2 * (i + 1)], lit[2 * (i + 1) + 1] = input_lits[i], input_lits[i] ^ 1
+    for lhs, a, b in ands:
+        r = g.AND(lit[a], lit[b])
+        lit[lhs], lit[lhs + 1] = r, r ^ 1
+    return [lit[o] for o in outs]
+
+
 def selftest(n=300, seed=1):
     """Random word ops against Python integer arithmetic (64-bit two's complement)."""
     rng = random.Random(seed)

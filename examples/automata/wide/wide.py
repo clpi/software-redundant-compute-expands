@@ -13,7 +13,7 @@ Store    every function swept into one append-only store (sweep.py), once increm
 import json, os, random, re, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pysat.solvers import Solver  # noqa: E402
-from aig import AIG, F, T, W  # noqa: E402
+from aig import AIG, F, T, W, write_aig  # noqa: E402
 import idolsym, llsym  # noqa: E402
 from sweep import Store  # noqa: E402
 
@@ -244,6 +244,11 @@ def main(lib, idol, out):
     for fid in order:
         res[fid][2]["ands_swept_alone"] = alone[fid]
         res[fid][2]["ands_in_store"] = inc.g.cone_size(outs[fid])
+    # export the swept circuits (one per function, and the whole shared store) as ASCII AIGER
+    os.makedirs(os.path.join(out, "aig"), exist_ok=True)
+    for fid in order:
+        write_aig(inc.g, os.path.join(out, "aig", fid + ".aig"), outs[fid])
+    write_aig(inc.g, os.path.join(out, "aig", "ALL.aig"), [l for f in order for l in outs[f]])
     unproved = [f for f in order if res[f][2]["proof"] not in ("UNSAT", "structural")
                 and f not in EXPECT_REFUSED_B]
     summary = {
