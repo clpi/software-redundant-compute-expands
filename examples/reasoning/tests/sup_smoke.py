@@ -80,6 +80,19 @@ def main():
         good, note = prove(p)
         report(name, good, note)
 
+    # the label clauses go to a CDCL solver (default) or the old DPLL (--olddpll): pigeonhole over ground
+    # literals, where every clause splits into named parts and the refutation is the SAT solver's
+    def php(n):
+        rows = [f"cnf(p{i}, axiom, {' | '.join(f'p(i{i},h{h})' for h in range(n - 1))})." for i in range(n)]
+        rows += [f"cnf(x{i}_{j}_{h}, negated_conjecture, ~p(i{i},h{h}) | ~p(i{j},h{h}))."
+                 for h in range(n - 1) for i in range(n) for j in range(i + 1, n)]
+        return "\n".join(rows) + "\n"
+    for n, extra, nm in ((4, [], "pigeonhole_4_cdcl"), (4, ["--olddpll"], "pigeonhole_4_olddpll"), (6, [], "pigeonhole_6_cdcl")):
+        p = os.path.join(tmp, nm + ".p")
+        open(p, "w").write(php(n))
+        good, note = prove(p, extra)
+        report(nm, good, note)
+
     # two parts that subsume each other but are not variants must get two names (the checker wants a
     # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
     p = os.path.join(tmp, "names.p")
