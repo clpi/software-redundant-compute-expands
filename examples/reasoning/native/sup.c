@@ -855,8 +855,14 @@ static int fsub_lookup(int d) {
    literals of c and the unifier only renames c's variables), so the checker's own resolution gives that clause.
    The literals are tried from the last to the first, as E pops them. */
 static long CSRN;
-static int VMARK[MAXV], VMSTAMP;
-static int nvars_in(int t, int n) { if (ISVAR(t)) { int v = VNO(t); if (v < MAXV && VMARK[v] != VMSTAMP) { VMARK[v] = VMSTAMP; n++; } return n; } if (T[t].gr) return n; for (int i = 0; i < T[t].n; i++) n = nvars_in(ARG(t, i), n); return n; }
+static int VMARK[MAXV], VMSTAMP, *TVIS; static long NTVIS;
+static int nvars_in(int t, int n) {   /* distinct variables, each shared subterm visited once per stamp */
+    if (ISVAR(t)) { int v = VNO(t); if (v < MAXV && VMARK[v] != VMSTAMP) { VMARK[v] = VMSTAMP; n++; } return n; }
+    if (T[t].gr) return n;
+    if (t >= NTVIS) { long m = NT + 1024; TVIS = xrealloc(TVIS, m * sizeof(int)); for (long k = NTVIS; k < m; k++) TVIS[k] = 0; NTVIS = m; }
+    if (TVIS[t] == VMSTAMP) return n; TVIS[t] = VMSTAMP;
+    for (int i = 0; i < T[t].n; i++) n = nvars_in(ARG(t, i), n); return n;
+}
 static int csr_one(int c, int i) {
     if (ISLAB(c, i)) return -1;
     int sg0 = SG(c, i); LS[C[c].l0 + i] = (char)!sg0;
@@ -891,14 +897,14 @@ static int csr_one(int c, int i) {
    it selects: positive literals first, then equations before predicates, predicates by descending symbol number,
    then descending standard weight (a symbol 2, a variable 1, $true for a predicate's right side), ties in the order
    the clause had. Done in place, before the clause is ever a parent; sorting a sorted clause changes nothing. */
-static int e_stdw(int t) { if (ISVAR(t)) return 1; int w = 2; for (int i = 0; i < T[t].n; i++) w += e_stdw(ARG(t, i)); return w; }
+static long stdw(int t);   /* E's standard weight, memoized per shared term (below) */
 static void e_ssort(int c) {
     int n = C[c].n; if (n < 2 || n > 4096) return;
     static long key[4096][4]; static int ix[4096];
     for (int i = 0; i < n; i++) {
         int at = AT(c, i), eq = ISEQ(at);
         key[i][0] = SG(c, i) ? 0 : 1; key[i][1] = eq ? 0 : 1; key[i][2] = eq ? 0 : -(long)T[at].f;
-        key[i][3] = -(long)(eq ? e_stdw(ARG(at, 0)) + e_stdw(ARG(at, 1)) : e_stdw(at) + 2); ix[i] = i;
+        key[i][3] = -(eq ? stdw(ARG(at, 0)) + stdw(ARG(at, 1)) : stdw(at) + 2); ix[i] = i;
     }
     for (int i = 1; i < n; i++) { int x = ix[i], j = i; while (j > 0) { int y = ix[j - 1], k = 0; while (k < 4 && key[y][k] == key[x][k]) k++; if (k == 4 || key[y][k] < key[x][k]) break; ix[j] = y; j--; } ix[j] = x; }
     char sg[4096], le[4096]; int at[4096];
@@ -1360,8 +1366,10 @@ static int rep_all(int t, int u, int v) {   /* t with every occurrence of u repl
     return rep_rec(t, u, v);
 }
 /* superposition: positive equation i of x (bank 0), side d, into every eligible literal of y (bank 1) */
+static long SUPSTEP;
 static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
     if (ISVAR(t) || (REFUTED >= 0 || HALT) || depth >= 255) return;
+    if ((++SUPSTEP & 4095) == 0) { halt_check(); if (HALT) return; }   /* positions are walked as a tree: a shared term doubled n times has 2^n of them */
     if (depth > 0) {
         int e = AT(x, i), l = ARG(e, d), r = ARG(e, 1 - d);
         int m = NTR;

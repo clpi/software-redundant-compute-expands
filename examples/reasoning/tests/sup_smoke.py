@@ -258,6 +258,17 @@ def main():
     out = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--csr"], capture_output=True, text=True).stdout
     good, note = prove(p, ["--csr"])
     report("context_simplify_reflect_checks", good and "csr 1" in out, note)
+    # f(X) = g(X,X) oriented by LPO turns p(f^30(a)) | q(f^30(a)) into a term shared 2^30 ways: the pick-time
+    # literal sort and --csr weigh it once per shared subterm, and the walk over its positions stops at the limit
+    p = os.path.join(tmp, "dup_lpo.p")
+    nest = "a"
+    for _ in range(30):
+        nest = f"f({nest})"
+    open(p, "w").write(f"cnf(d, axiom, f(X) = g(X,X)).\ncnf(g, negated_conjecture, p({nest}) | q({nest})).\ncnf(h, axiom, ~q(a) | r(a)).\n")
+    for extra in (["--lpo", "--prec", "r", "--nosplit"], ["--lpo", "--prec", "r", "--nosplit", "--eexact", "--csr", "--heur", "e"]):
+        t0 = time.time()
+        subprocess.run([exe, p, "--root", tmp, "--limit", "1"] + extra, capture_output=True, text=True, timeout=60)
+        report("doubling_term_on_time " + " ".join(extra), time.time() - t0 < 3, f"{time.time() - t0:.2f} s")
     # a definition that duplicates its argument, nested 30 deep: unfolding walks shared terms once and stops at the limit
     p = os.path.join(tmp, "unfold_dup.p")
     nest = "a"
