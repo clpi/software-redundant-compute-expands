@@ -44,10 +44,10 @@ def prove_equal(orig, cand):
     """Our own SAT miter between two AIGER files, inputs bound by name (CaDiCaL)."""
     I1, o1, _, n1 = parse_aig(orig)
     I2, o2, _, n2 = parse_aig(cand)
-    if n1 is None or n2 is None or set(n2) - set(n1) or len(o1) != len(o2):
+    if n1 is None or n2 is None or len(o1) != len(o2):
         return False
     g = AIG()
-    by = {n: g.input(n) for n in n1}
+    by = {n: g.input(n) for n in list(n1) + [m for m in n2 if m not in n1]}  # all inputs of both
     a, b = read_aig(g, orig, by_name=by), read_aig(g, cand, by_name=by)
     diff = F
     for x, y in zip(a, b):

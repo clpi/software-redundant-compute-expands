@@ -1,0 +1,1012 @@
+# Idol source -> and-inverter graph (AIG), written in Idol.
+# Reads on stdin: "fn NAME", "globals G1 G2 ...", one "arg BITS SIGNED" line per argument,
+# a line "src", then the Idol library source. Prints the function's circuit as ASCII AIGER,
+# inputs named a<i>[<bit>]. Literal = 2*node + complement; node 0 is constant false.
+
+# ---- the store: hash-consed AND nodes ----
+store = ()
+    st = {}
+    st.n = 0
+    st.kind = {}
+    st.fa = {}
+    st.fb = {}
+    st.nm = {}
+    st.h = {}
+    st.kind[0] = 0
+    st
+
+inp = (st, name)
+    st.n = st.n + 1
+    st.kind[st.n] = 1
+    st.nm[st.n] = name
+    2 * st.n
+
+land = (st, a, b)
+    if a > b
+        t = a
+        a = b
+        b = t
+    if a == 0 or a == (b ~ 1)
+        return 0
+    if a == 1
+        return b
+    if a == b
+        return a
+    key = a * 4294967296 + b
+    m = st.h[key]
+    if m != nil
+        return 2 * m
+    st.n = st.n + 1
+    st.kind[st.n] = 2
+    st.fa[st.n] = a
+    st.fb[st.n] = b
+    st.h[key] = st.n
+    2 * st.n
+
+lor = (st, a, b)
+    land(st, a ~ 1, b ~ 1) ~ 1
+
+lxor = (st, a, b)
+    lor(st, land(st, a, b ~ 1), land(st, a ~ 1, b))
+
+lmux = (st, s, a, b)
+    if a == b
+        return a
+    lor(st, land(st, s, a), land(st, s ~ 1, b))
+
+# ---- 64-bit words, bit 0 first ----
+wconst = (v)
+    w = {}
+    i = 0
+    while i < 64
+        w[i] = (v >> i) & 1
+        i = i + 1
+    w
+
+wmap = (st, x, y, op: str)
+    w = {}
+    i = 0
+    while i < 64
+        if op == "and"
+            w[i] = land(st, x[i], y[i])
+        else
+            if op == "or"
+                w[i] = lor(st, x[i], y[i])
+            else
+                w[i] = lxor(st, x[i], y[i])
+        i = i + 1
+    w
+
+wnot = (x)
+    w = {}
+    i = 0
+    while i < 64
+        w[i] = x[i] ~ 1
+        i = i + 1
+    w
+
+wadd = (st, x, y, cin)
+    w = {}
+    c = cin
+    i = 0
+    while i < 64
+        t = lxor(st, x[i], y[i])
+        w[i] = lxor(st, t, c)
+        c = lor(st, land(st, x[i], y[i]), land(st, t, c))
+        i = i + 1
+    w
+
+wsub = (st, x, y)
+    wadd(st, x, wnot(y), 1)
+
+wneg = (st, x)
+    wadd(st, wnot(x), wconst(0), 1)
+
+wmul = (st, x, y)
+    acc = wconst(0)
+    i = 0
+    while i < 64
+        if y[i] != 0
+            part = {}
+            j = 0
+            while j < 64
+                if j < i
+                    part[j] = 0
+                else
+                    part[j] = land(st, y[i], x[j - i])
+                j = j + 1
+            acc = wadd(st, acc, part, 0)
+        i = i + 1
+    acc
+
+wmux = (st, s, x, y)
+    w = {}
+    i = 0
+    while i < 64
+        w[i] = lmux(st, s, x[i], y[i])
+        i = i + 1
+    w
+
+# kind 0: shift left, 1: logical right, 2: arithmetic right, by a constant
+wshc = (x, k, kind)
+    w = {}
+    i = 0
+    while i < 64
+        if kind == 0
+            if i < k
+                w[i] = 0
+            else
+                w[i] = x[i - k]
+        else
+            if i + k < 64
+                w[i] = x[i + k]
+            else
+                if kind == 1
+                    w[i] = 0
+                else
+                    w[i] = x[63]
+        i = i + 1
+    w
+
+# barrel shifter on the low 6 bits of the amount (shift amount mod 64)
+wsh = (st, x, amt, kind)
+    i = 0
+    while i < 6
+        x = wmux(st, amt[i], wshc(x, 1 << i, kind), x)
+        i = i + 1
+    x
+
+weq = (st, x, y)
+    d = 0
+    i = 0
+    while i < 64
+        d = lor(st, d, lxor(st, x[i], y[i]))
+        i = i + 1
+    d ~ 1
+
+wult = (st, x, y)
+    lt = 0
+    i = 0
+    while i < 64
+        lt = lor(st, land(st, x[i] ~ 1, y[i]), land(st, lxor(st, x[i], y[i]) ~ 1, lt))
+        i = i + 1
+    lt
+
+wslt = (st, x, y)
+    a = {}
+    b = {}
+    i = 0
+    while i < 64
+        a[i] = x[i]
+        b[i] = y[i]
+        i = i + 1
+    a[63] = x[63] ~ 1
+    b[63] = y[63] ~ 1
+    wult(st, a, b)
+
+wbool = (l)
+    w = wconst(0)
+    w[0] = l
+    w
+
+# ---- values of the evaluated program ----
+vint = (n)
+    v = {}
+    v.k = "int"
+    v.n = n
+    v
+
+vword = (w)
+    v = {}
+    v.k = "word"
+    v.w = w
+    v
+
+vbool = (l)
+    v = {}
+    v.k = "bool"
+    v.l = l
+    v
+
+vtab = ()
+    v = {}
+    v.k = "tab"
+    v.t = {}
+    v
+
+vnil = ()
+    v = {}
+    v.k = "nil"
+    v
+
+fail = (msg: str)
+    print("REFUSE " .. msg)
+    os.exit(2)
+
+asword = (v)
+    if v.k == "int"
+        return wconst(v.n)
+    if v.k == "bool"
+        return wbool(v.l)
+    if v.k == "word"
+        return v.w
+    fail("not a number: " .. v.k)
+
+aslit = (v)
+    if v.k == "bool"
+        return v.l
+    fail("not a condition: " .. v.k)
+
+ite = (st, c, a, b)
+    if c == 1
+        return a
+    if c == 0
+        return b
+    if a.k == "tab" or b.k == "tab"
+        if a == b
+            return a
+        fail("table chosen under a symbolic condition")
+    if a.k == "bool" or b.k == "bool"
+        return vbool(lmux(st, c, aslit(a), aslit(b)))
+    if a.k == "int" and b.k == "int"
+        if a.n == b.n
+            return a
+    vword(wmux(st, c, asword(a), asword(b)))
+
+# ---- lexer ----
+isalpha = (b)
+    (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b == 95
+
+isdigit = (b)
+    b >= 48 and b <= 57
+
+tok = (kind: str, s: str, n)
+    t = {}
+    t.k = kind
+    t.s = s
+    t.n = n
+    t
+
+lex = (line: str)
+    out = {}
+    out[0] = 0
+    i = 1
+    len = line:len()
+    while i <= len
+        b = line:byte(i)
+        if b == 32
+            i = i + 1
+        else
+            if isdigit(b)
+                v = 0
+                if b == 48 and i < len and line:byte(i + 1) == 120
+                    i = i + 2
+                    while i <= len and (isdigit(line:byte(i)) or (line:byte(i) >= 97 and line:byte(i) <= 102))
+                        c = line:byte(i)
+                        if isdigit(c)
+                            v = v * 16 + c - 48
+                        else
+                            v = v * 16 + c - 87
+                        i = i + 1
+                else
+                    while i <= len and isdigit(line:byte(i))
+                        v = v * 10 + line:byte(i) - 48
+                        i = i + 1
+                out[0] = out[0] + 1
+                out[out[0]] = tok("num", "", v)
+            else
+                if isalpha(b)
+                    j = i
+                    while j <= len and (isalpha(line:byte(j)) or isdigit(line:byte(j)))
+                        j = j + 1
+                    out[0] = out[0] + 1
+                    out[out[0]] = tok("name", line:sub(i, j - 1), 0)
+                    i = j
+                else
+                    two = line:sub(i, i + 1)
+                    if two == "//" or two == "<<" or two == ">>" or two == "==" or two == "!=" or two == "<=" or two == ">="
+                        out[0] = out[0] + 1
+                        out[out[0]] = tok("op", two, 0)
+                        i = i + 2
+                    else
+                        out[0] = out[0] + 1
+                        out[out[0]] = tok("op", line:sub(i, i), 0)
+                        i = i + 1
+    out
+
+# ---- parser (precedence as Python's, binary ~ is xor) ----
+node = (k: str)
+    t = {}
+    t.k = k
+    t
+
+binprec = (t)
+    if t == nil
+        return 0
+    s = t.s
+    if t.k == "name"
+        if s == "or"
+            return 1
+        if s == "and"
+            return 2
+        return 0
+    if t.k != "op"
+        return 0
+    if s == "==" or s == "!=" or s == "<" or s == "<=" or s == ">" or s == ">="
+        return 4
+    if s == "|"
+        return 5
+    if s == "~"
+        return 6
+    if s == "&"
+        return 7
+    if s == "<<" or s == ">>"
+        return 8
+    if s == "+" or s == "-"
+        return 9
+    if s == "*" or s == "//" or s == "%"
+        return 10
+    0
+
+peek = (p)
+    if p.i > p.t[0]
+        return nil
+    p.t[p.i]
+
+isop = (t, s: str)
+    t != nil and t.k == "op" and t.s == s
+
+expect = (p, s: str)
+    t = peek(p)
+    if not isop(t, s)
+        fail("expected " .. s)
+    p.i = p.i + 1
+
+pexpr = (p, minp)
+    left = punary(p)
+    while true
+        t = peek(p)
+        bp = binprec(t)
+        if bp == 0 or bp < minp
+            return left
+        p.i = p.i + 1
+        right = pexpr(p, bp + 1)
+        n = node("bin")
+        n.op = t.s
+        n.l = left
+        n.r = right
+        left = n
+    left
+
+punary = (p)
+    t = peek(p)
+    if t != nil and t.k == "name" and t.s == "not"
+        p.i = p.i + 1
+        n = node("un")
+        n.op = "not"
+        n.x = pexpr(p, 3)
+        return n
+    if isop(t, "-") or isop(t, "~")
+        p.i = p.i + 1
+        n = node("un")
+        n.op = t.s
+        n.x = pexpr(p, 11)
+        return n
+    ppostfix(p)
+
+ppostfix = (p)
+    x = pprimary(p)
+    while true
+        t = peek(p)
+        if isop(t, "(")
+            p.i = p.i + 1
+            n = node("call")
+            n.f = x
+            n.a = {}
+            n.a[0] = 0
+            if not isop(peek(p), ")")
+                n.a[0] = 1
+                n.a[1] = pexpr(p, 1)
+                while isop(peek(p), ",")
+                    p.i = p.i + 1
+                    n.a[0] = n.a[0] + 1
+                    n.a[n.a[0]] = pexpr(p, 1)
+            expect(p, ")")
+            x = n
+        else
+            if isop(t, "[")
+                p.i = p.i + 1
+                n = node("idx")
+                n.t = x
+                n.i = pexpr(p, 1)
+                expect(p, "]")
+                x = n
+            else
+                return x
+    x
+
+pprimary = (p)
+    t = peek(p)
+    if t == nil
+        fail("unexpected end of expression")
+    p.i = p.i + 1
+    if t.k == "num"
+        n = node("num")
+        n.n = t.n
+        return n
+    if t.k == "name"
+        n = node("name")
+        n.s = t.s
+        return n
+    if isop(t, "(")
+        e = pexpr(p, 1)
+        expect(p, ")")
+        return e
+    if isop(t, "\{")
+        expect(p, "\}")
+        return node("dict")
+    fail("unexpected token " .. t.s)
+
+parse = (toks, lo, hi)
+    p = {}
+    p.t = {}
+    p.t[0] = hi - lo + 1
+    i = lo
+    while i <= hi
+        p.t[i - lo + 1] = toks[i]
+        i = i + 1
+    p.i = 1
+    e = pexpr(p, 1)
+    if p.i <= p.t[0]
+        fail("trailing tokens")
+    e
+
+# ---- evaluator: concrete values fold, symbolic ones become circuit words ----
+lg = (b)
+    if b <= 0
+        return -1
+    k = 0
+    while (1 << k) < b
+        k = k + 1
+    if (1 << k) == b
+        return k
+    -1
+
+binop = (st, op: str, a, b)
+    if a.k == "int" and b.k == "int"
+        x = a.n
+        y = b.n
+        if op == "+"
+            return vint(x + y)
+        if op == "-"
+            return vint(x - y)
+        if op == "*"
+            return vint(x * y)
+        if op == "//" or op == "%"
+            if y == 0
+                fail("division by zero")
+            if op == "//"
+                return vint(x // y)
+            return vint(x % y)
+        if op == "<<"
+            return vint(x << (y & 63))
+        if op == ">>"
+            return vint(x >> (y & 63))
+        if op == "&"
+            return vint(x & y)
+        if op == "|"
+            return vint(x | y)
+        if op == "~"
+            return vint(x ~ y)
+        fail("operator " .. op)
+    x = asword(a)
+    if op == "//" or op == "%"
+        k = -1
+        if b.k == "int"
+            k = lg(b.n)
+        if k < 0
+            fail(op .. " by a symbolic or non power-of-two divisor")
+        if op == "//"
+            return vword(wshc(x, k, 2))
+        return vword(wmap(st, x, wconst((1 << k) - 1), "and"))
+    if (op == "<<" or op == ">>") and b.k == "int"
+        if op == "<<"
+            return vword(wshc(x, b.n & 63, 0))
+        return vword(wshc(x, b.n & 63, 1))
+    y = asword(b)
+    if op == "+"
+        return vword(wadd(st, x, y, 0))
+    if op == "-"
+        return vword(wsub(st, x, y))
+    if op == "*"
+        return vword(wmul(st, x, y))
+    if op == "<<"
+        return vword(wsh(st, x, y, 0))
+    if op == ">>"
+        return vword(wsh(st, x, y, 1))
+    if op == "&"
+        return vword(wmap(st, x, y, "and"))
+    if op == "|"
+        return vword(wmap(st, x, y, "or"))
+    if op == "~"
+        return vword(wmap(st, x, y, "xor"))
+    fail("operator " .. op)
+
+compare = (st, op: str, a, b)
+    if a.k == "int" and b.k == "int"
+        r = false
+        if op == "=="
+            r = a.n == b.n
+        if op == "!="
+            r = a.n != b.n
+        if op == "<"
+            r = a.n < b.n
+        if op == "<="
+            r = a.n <= b.n
+        if op == ">"
+            r = a.n > b.n
+        if op == ">="
+            r = a.n >= b.n
+        if r
+            return vbool(1)
+        return vbool(0)
+    x = asword(a)
+    y = asword(b)
+    if op == "=="
+        return vbool(weq(st, x, y))
+    if op == "!="
+        return vbool(weq(st, x, y) ~ 1)
+    if op == "<"
+        return vbool(wslt(st, x, y))
+    if op == "<="
+        return vbool(wslt(st, y, x) ~ 1)
+    if op == ">"
+        return vbool(wslt(st, y, x))
+    vbool(wslt(st, x, y) ~ 1)
+
+# a symbolic read of a constant table with contiguous keys: a mux tree on (index - first key)
+tread = (st, t, idx)
+    if t.cnt == nil or t.cnt == 0 or t.allint == false
+        fail("symbolic read of a non-constant table")
+    if t.cnt != t.hi - t.lo + 1
+        fail("symbolic read of a table with gaps")
+    n = 1
+    while n < t.cnt
+        n = n * 2
+    level = {}
+    j = 0
+    while j < n
+        key = t.lo + j
+        if key > t.hi
+            key = t.hi
+        level[j] = wconst(t.t[key].n)
+        j = j + 1
+    off = idx
+    if t.lo != 0
+        off = wsub(st, idx, wconst(t.lo))
+    bit = 0
+    while n > 1
+        nxt = {}
+        j = 0
+        while j < n
+            nxt[j // 2] = wmux(st, off[bit], level[j + 1], level[j])
+            j = j + 2
+        level = nxt
+        n = n // 2
+        bit = bit + 1
+    vword(level[0])
+
+twrite = (t, key, v)
+    if t.t[key] == nil
+        if t.cnt == nil or t.cnt == 0
+            t.cnt = 1
+            t.lo = key
+            t.hi = key
+            t.allint = true
+        else
+            t.cnt = t.cnt + 1
+            if key < t.lo
+                t.lo = key
+            if key > t.hi
+                t.hi = key
+    if v.k != "int"
+        t.allint = false
+    t.t[key] = v
+
+evalx = (st, pr, e, env)
+    if e.k == "num"
+        return vint(e.n)
+    if e.k == "name"
+        v = env["" .. e.s]
+        if v != nil
+            return v
+        v = pr.glob["" .. e.s]
+        if v != nil
+            return v
+        if e.s == "true"
+            return vbool(1)
+        if e.s == "false"
+            return vbool(0)
+        if e.s == "nil"
+            return vnil()
+        fail("unbound " .. e.s)
+    if e.k == "dict"
+        return vtab()
+    if e.k == "idx"
+        t = evalx(st, pr, e.t, env)
+        i = evalx(st, pr, e.i, env)
+        if t.k != "tab"
+            fail("index of a non-table")
+        if i.k == "int"
+            r = t.t[i.n]
+            if r == nil
+                fail("read of an unset index")
+            return r
+        return tread(st, t, asword(i))
+    if e.k == "call"
+        if e.f.k != "name" or pr.funcs["" .. e.f.s] == nil
+            fail("call of an unknown function")
+        args = {}
+        args[0] = e.a[0]
+        i = 1
+        while i <= e.a[0]
+            args[i] = evalx(st, pr, e.a[i], env)
+            i = i + 1
+        return callf(st, pr, e.f.s, args)
+    if e.k == "un"
+        v = evalx(st, pr, e.x, env)
+        if e.op == "not"
+            return vbool(aslit(v) ~ 1)
+        if v.k == "int"
+            if e.op == "-"
+                return vint(0 - v.n)
+            return vint(v.n ~ -1)
+        if e.op == "-"
+            return vword(wneg(st, asword(v)))
+        return vword(wnot(asword(v)))
+    if e.k == "bin"
+        op = e.op
+        if op == "and" or op == "or"
+            a = aslit(evalx(st, pr, e.l, env))
+            b = aslit(evalx(st, pr, e.r, env))
+            if op == "and"
+                return vbool(land(st, a, b))
+            return vbool(lor(st, a, b))
+        a = evalx(st, pr, e.l, env)
+        b = evalx(st, pr, e.r, env)
+        if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
+            return compare(st, op, a, b)
+        return binop(st, op, a, b)
+    fail("expression " .. e.k)
+
+callf = (st, pr, name: str, args)
+    f = pr.funcs["" .. name]
+    if args[0] != f.np
+        fail("arity of " .. name)
+    env = {}
+    i = 1
+    while i <= f.np
+        env["" .. f.ps[i]] = args[i]
+        i = i + 1
+    rets = {}
+    rets[0] = 0
+    run(st, pr, f.body, env, 1, rets, true)
+    if rets[0] == 0
+        return vnil()
+    out = rets[rets[0]].v
+    i = rets[0] - 1
+    while i >= 1
+        out = ite(st, rets[i].c, rets[i].v, out)
+        i = i - 1
+    out
+
+addret = (rets, c, v)
+    r = {}
+    r.c = c
+    r.v = v
+    rets[0] = rets[0] + 1
+    rets[rets[0]] = r
+
+assignpos = (toks)
+    depth = 0
+    i = 1
+    while i <= toks[0]
+        t = toks[i]
+        if t.k == "op"
+            if t.s == "(" or t.s == "["
+                depth = depth + 1
+            if t.s == ")" or t.s == "]"
+                depth = depth - 1
+            if t.s == "=" and depth == 0
+                return i
+        i = i + 1
+    0
+
+run = (st, pr, stmts, env, pc, rets, final)
+    i = 1
+    while i <= stmts[0]
+        if pc == 0
+            return 0
+        s = stmts[i]
+        toks = lex(s.s)
+        n = toks[0]
+        last = final and i == stmts[0]
+        head = ""
+        if toks[1].k == "name"
+            head = toks[1].s
+        if head == "while"
+            while true
+                c = aslit(evalx(st, pr, parse(toks, 2, n), env))
+                if c != 0 and c != 1
+                    fail("while with a symbolic condition")
+                if c == 0
+                    break
+                pc = run(st, pr, s.kids, env, pc, rets, false)
+            i = i + 1
+        else
+            if head == "if"
+                c = aslit(evalx(st, pr, parse(toks, 2, n), env))
+                haselse = i < stmts[0] and stmts[i + 1].s == "else"
+                endchain = (haselse and i + 1 == stmts[0]) or ((not haselse) and i == stmts[0])
+                fin = final and endchain
+                running = run(st, pr, s.kids, env, land(st, pc, c), rets, fin)
+                rest = land(st, pc, c ~ 1)
+                if haselse
+                    running = lor(st, running, run(st, pr, stmts[i + 1].kids, env, rest, rets, fin))
+                    pc = running
+                    i = i + 2
+                else
+                    pc = lor(st, running, rest)
+                    i = i + 1
+            else
+                if head == "return"
+                    if n == 1
+                        addret(rets, pc, vnil())
+                    else
+                        addret(rets, pc, evalx(st, pr, parse(toks, 2, n), env))
+                    return 0
+                k = assignpos(toks)
+                if k > 0
+                    v = evalx(st, pr, parse(toks, k + 1, n), env)
+                    if k == 2 and toks[1].k == "name"
+                        nm = toks[1].s
+                        if pc == 1
+                            env["" .. nm] = v
+                        else
+                            old = env["" .. nm]
+                            if old == nil
+                                old = vint(0)
+                            env["" .. nm] = ite(st, pc, v, old)
+                    else
+                        tgt = parse(toks, 1, k - 1)
+                        if tgt.k != "idx"
+                            fail("assignment target")
+                        t = evalx(st, pr, tgt.t, env)
+                        key = evalx(st, pr, tgt.i, env)
+                        if t.k != "tab" or key.k != "int"
+                            fail("symbolic table write")
+                        if pc != 1
+                            fail("table write under a symbolic condition")
+                        twrite(t, key.n, v)
+                else
+                    v = evalx(st, pr, parse(toks, 1, n), env)
+                    if last
+                        addret(rets, pc, v)
+                        return 0
+                i = i + 1
+    pc
+
+# ---- source loading: functions by indentation, nested statement trees ----
+indent = (line: str)
+    k = 0
+    while k < line:len() and line:byte(k + 1) == 32
+        k = k + 1
+    k
+
+build = (txt, ind, lo, hi)
+    out = {}
+    out[0] = 0
+    i = lo
+    while i <= hi
+        j = i + 1
+        while j <= hi and ind[j] > ind[i]
+            j = j + 1
+        nd = {}
+        nd.s = txt[i]
+        nd.kids = build(txt, ind, i + 1, j - 1)
+        out[0] = out[0] + 1
+        out[out[0]] = nd
+        i = j
+    out
+
+lines = (s: str)
+    out = {}
+    out[0] = 0
+    i = 1
+    start = 1
+    while i <= s:len() + 1
+        if i > s:len() or s:byte(i) == 10
+            out[0] = out[0] + 1
+            out[out[0]] = s:sub(start, i - 1)
+            start = i + 1
+        i = i + 1
+    out
+
+blank = (line: str)
+    k = 0
+    while k < line:len() and line:byte(k + 1) == 32
+        k = k + 1
+    if k >= line:len()
+        return true
+    line:byte(k + 1) == 35
+
+# function header: NAME = (P1: T, P2, ...)
+header = (line: str)
+    toks = lex(line)
+    if toks[0] < 4 or toks[1].k != "name" or not isop(toks[2], "=") or not isop(toks[3], "(") or not isop(toks[toks[0]], ")")
+        return nil
+    f = {}
+    f.name = toks[1].s
+    f.ps = {}
+    f.np = 0
+    i = 4
+    expectname = true
+    while i < toks[0]
+        t = toks[i]
+        if expectname and t.k == "name"
+            f.np = f.np + 1
+            f.ps[f.np] = t.s
+            expectname = false
+        if isop(t, ",")
+            expectname = true
+        i = i + 1
+    f
+
+load = (src: str, gnames)
+    pr = {}
+    pr.funcs = {}
+    pr.glob = {}
+    ls = lines(src)
+    tops = {}
+    tops[0] = 0
+    i = 1
+    while i <= ls[0]
+        line = ls[i]
+        if blank(line) or indent(line) > 0
+            i = i + 1
+        else
+            f = header(line)
+            j = i + 1
+            txt = {}
+            ind = {}
+            m = 0
+            while j <= ls[0] and (blank(ls[j]) or indent(ls[j]) > 0)
+                if not blank(ls[j])
+                    m = m + 1
+                    ind[m] = indent(ls[j])
+                    txt[m] = ls[j]:sub(ind[m] + 1, ls[j]:len())
+                j = j + 1
+            if f != nil
+                f.body = build(txt, ind, 1, m)
+                pr.funcs["" .. f.name] = f
+            else
+                tops[0] = tops[0] + 1
+                tops[tops[0]] = line
+            i = j
+    # requested globals, in source order, after every function is known
+    i = 1
+    while i <= tops[0]
+        toks = lex(tops[i])
+        k = assignpos(toks)
+        if k == 2 and toks[1].k == "name" and gnames["" .. toks[1].s] != nil
+            pr.glob["" .. toks[1].s] = evalx(nil, pr, parse(toks, 3, toks[0]), {})
+        i = i + 1
+    pr
+
+# ---- driver ----
+aglit = (var, l)
+    if l < 2
+        return l
+    2 * var[l // 2] + l % 2
+
+drive = ()
+    all = lines(io.stdin:read("a"))
+    fname = ""
+    gnames = {}
+    nargs = 0
+    bits = {}
+    sgn = {}
+    i = 1
+    while i <= all[0] and all[i] != "src"
+        t = lex(all[i])
+        if t[1].s == "fn"
+            fname = t[2].s
+        if t[1].s == "globals"
+            j = 2
+            while j <= t[0]
+                gnames["" .. t[j].s] = true
+                j = j + 1
+        if t[1].s == "arg"
+            bits[nargs] = t[2].n
+            sgn[nargs] = t[3].n
+            nargs = nargs + 1
+        i = i + 1
+    src = ""
+    i = i + 1
+    while i <= all[0]
+        src = src .. all[i] .. "\n"
+        i = i + 1
+    st = store()
+    args = {}
+    args[0] = nargs
+    p = 0
+    while p < nargs
+        w = {}
+        b = 0
+        while b < 64
+            if b < bits[p]
+                w[b] = inp(st, "a" .. p:to(str) .. "[" .. b:to(str) .. "]")
+            else
+                if sgn[p] == 1
+                    w[b] = w[bits[p] - 1]
+                else
+                    w[b] = 0
+            b = b + 1
+        args[p + 1] = vword(w)
+        p = p + 1
+    pr = load(src, gnames)
+    out = asword(callf(st, pr, fname, args))
+    # the cone of the 64 outputs, renumbered: inputs first, then ANDs, in node order
+    # (constants 0 and 1 are printed as themselves; var holds only real nodes)
+    mark = {}
+    b = 0
+    while b < 64
+        mark[out[b] // 2] = true
+        b = b + 1
+    n = st.n
+    while n >= 1
+        if mark[n] == true and st.kind[n] == 2
+            mark[st.fa[n] // 2] = true
+            mark[st.fb[n] // 2] = true
+        n = n - 1
+    var = {}
+    ni = 0
+    na = 0
+    n = 1
+    while n <= st.n
+        if mark[n] == true and st.kind[n] == 1
+            ni = ni + 1
+            var[n] = ni
+        n = n + 1
+    n = 1
+    while n <= st.n
+        if mark[n] == true and st.kind[n] == 2
+            na = na + 1
+            var[n] = ni + na
+        n = n + 1
+    print("aag " .. (ni + na):to(str) .. " " .. ni:to(str) .. " 0 64 " .. na:to(str))
+    n = 1
+    while n <= st.n
+        if mark[n] == true and st.kind[n] == 1
+            print((2 * var[n]):to(str))
+        n = n + 1
+    b = 0
+    while b < 64
+        print(aglit(var, out[b]):to(str))
+        b = b + 1
+    n = 1
+    while n <= st.n
+        if mark[n] == true and st.kind[n] == 2
+            a = st.fa[n]
+            c = st.fb[n]
+            print((2 * var[n]):to(str) .. " " .. aglit(var, a):to(str) .. " " .. aglit(var, c):to(str))
+        n = n + 1
+    k = 0
+    n = 1
+    while n <= st.n
+        if mark[n] == true and st.kind[n] == 1
+            print("i" .. k:to(str) .. " " .. st.nm[n])
+            k = k + 1
+        n = n + 1
+
+drive()

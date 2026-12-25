@@ -15,6 +15,7 @@ in scope.
 | sweep | SAT sweeping into one shared store, counterexample-guided, incremental | `sweep.py` |
 | precedence | Idol's operator table checked against Python's on the real compiler | `prec.py` |
 | floor | ABC's six strongest scripts per circuit, each result re-proved by our own SAT miter; the union of the per-function bests composed into one store, then ABC again | `floor.py` |
+| route A in Idol | the source-to-circuit evaluator written in Idol (store, word ops, lexer, parser, partial evaluator, AIGER output); every circuit it prints is proved equal to route A's | `circuit.id`, `native.py` |
 | re-proof | the committed floor circuits (`floor/`) proved equal to this run's circuits, deterministically | `verify.py` |
 
 Every function's arguments sit on a shared input bus (argument i is word `a<i>`), so the same
@@ -73,13 +74,38 @@ The floor columns are "ABC best" from the first pass and "floor" after the polis
 (`ABC=/path/to/abc ./run.sh`) uses &deepsyn under a time limit, so a regenerated floor can differ;
 it is only ever kept if proved.
 
+## Route A in Idol (circuit.id)
+
+`circuit.id` is the source-to-circuit step written in Idol: the hash-consed AND store, the 64-bit
+word operations, a lexer and precedence parser for the Idol subset, the partial evaluator
+(concrete values fold, symbolic ones become circuit words, constant tables become mux trees) and
+the AIGER writer. `native.py` compiles it with the Idol compiler, runs it on each library file
+and proves every printed circuit equal, by SAT, to route A's. All 13 are proved equal, with the
+same AND count as the Python route on every one. A planted fault (the adder's carry dropped) is
+caught. Python now only drives the runs and checks; the derivation is Idol's.
+
+Two compiler defects (bf96bd3) were found and worked around on the way. A table indexed by a
+string from an untyped value was compiled as an integer buffer, so every variable name landed in
+slot 0 (fixed by building the key as `"" .. name`). A table written only at integer keys had its
+slot 0 overwritten by its entry count (fixed by not storing anything at 0).
+
+### SPEC.md conformance
+
+Checked against idol-compiler SPEC.md (PR 269 head: four-space indent). Met: four-space indent,
+no `@` at all (so no `@{ }` and no `@(…)` stage), names are lowercase words only (`log2`, `wmap2`
+and `L` were renamed). Not met, because neither SPEC.md nor the compiler offers a replacement
+yet: `if`/`else`/`while`, `return`, `==`/`!=`, bitwise `& | ~ << >>`, hexadecimal literals, `{}`
+tables with `[ ]` indexing, and `string:method` calls. SPEC.md lists no bitwise operators, no
+branch or loop form and no collection constructor (the verdict in the spec thread lists these as
+gaps B4 to B6). The idol-lib functions this evaluator reads use the same constructs, so the
+circuits' own source is not SPEC Idol either. `circuit.id` moves to SPEC forms as each lands.
+
 ## Open
 
 - Domain don't-cares: inferred to give nothing here, not measured. Every 32-bit value already
   enters as 32 input bits (the high bits are constants), and the only free inputs are sha1's
   j = 80..127, where the program's own completion (the last branch, as for j = 60..79) is already
   the cheap one. Functions with real free space would need a domain-aware sweep.
-- Route A is Python. The Idol-native version (the evaluator written in Idol) is not done.
 - The floor is ABC's AND count. Mapped area or delay (LUTs, a cell library) is not measured.
 - Found on the way: `print(~5 + 1)` prints 4294967291 instead of -5. The compiler types the
   constant expression as a C `int` and prints it with `%lld`. A typed function returns -5.

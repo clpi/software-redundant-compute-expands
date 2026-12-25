@@ -26,6 +26,13 @@ for m in fmod_drops_top_bit lshr_one_short sweep_trusts_signatures table_off_by_
   echo "mutant $m killed" | tee -a "$OUT/mutants.txt.new"
 done
 mv "$OUT/mutants.txt.new" "$OUT/mutants.txt"
+# route A in Idol: circuit.id derives every circuit; each proved equal to wide.py's
+python3 -I "$here/native.py" "$IL" "$IDOL" "$OUT" | tee "$OUT/native.txt"
+grep -q "^NATIVE PASS" "$OUT/native.txt"
+mt="$(mktemp -d)"; cp -r "$OUT/aig" "$OUT/wide.jsonl" "$mt/"
+NATIVE_MUTANT=carry_dropped python3 -I "$here/native.py" "$IL" "$IDOL" "$mt" > "$mt/log" 2>&1 || true
+if ! grep -q "^NATIVE FAIL" "$mt/log"; then echo "MUTANT carry_dropped SURVIVED"; exit 1; fi
+echo "mutant carry_dropped killed" | tee -a "$OUT/mutants.txt"
 # the floor: committed circuits (floor/, chosen by floor.py with ABC) re-proved against this run
 python3 -I "$here/verify.py" "$here/floor" "$OUT" | tee "$OUT/floor.txt"
 grep -q "^FLOOR PASS" "$OUT/floor.txt"
@@ -45,5 +52,5 @@ python3 -I "$here/verify.py" "$here/floor" "$OUT" > /dev/null  # restore floor_v
 if [ -n "${ABC:-}" ]; then python3 -I "$here/floor.py" "$ABC" "$OUT" "${ABC_T:-30}" | tee "$OUT/floor_regen.txt"; fi
 clang --version | head -1 > "$OUT/tools.txt"
 python3 -c "import pysat; print('python-sat', pysat.__version__)" >> "$OUT/tools.txt"
-( cd "$OUT" && sha256sum aig_selftest.txt prec.txt wide.jsonl wide_summary.json mutants.txt floor_verify.jsonl aig/*.aig > SHA256SUMS )
+( cd "$OUT" && sha256sum aig_selftest.txt prec.txt wide.jsonl wide_summary.json mutants.txt floor_verify.jsonl native.jsonl aig/*.aig > SHA256SUMS )
 echo "ALL PASS"
