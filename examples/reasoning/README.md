@@ -386,6 +386,17 @@ searches, and sup did not. Now:
   development problems the schedule misses, sup with E's per-problem strategy proves 7, 2 of them new to
   the candidate pool. None of this changes a run without these options (288 runs of every schedule slice
   give the same counts as before).
+  A second round: `--csr` is E's contextual simplify-reflect, which every one of those E strategies turns on
+  (when a clause is picked, a literal goes if an active clause subsumes the clause with that literal negated;
+  the step is a resolution whose resolvent is the clause without the literal, so the checker replays it, and
+  the step is skipped when the resolvent would be anything else). Under `--eexact` the literals of a new
+  clause are in E's order (the clause rewritten into first, then the clause the equation or positive
+  literal came from, positive literals first), a picked clause is re-sorted as E's ClauseSubsumeOrderSortLits
+  does before selection (selection breaks ties by that order), and inferences are made in E's order
+  (factors, equality resolvents, then the given clause into every active clause from its last literal, then
+  every active clause into it). FLD038-1 now follows E for 195 picks (96 before); the 20 problems give 10
+  proofs (9 before) and the 126 development misses with an E strategy give 9 (7 before), all checked, and
+  288 runs without these options are again unchanged.
 - From Vampire's options, found by switching them off one at a time on the problems only Vampire solved:
   `--tgt 2` (goal definitions over variables: a goal subterm with variables gets `sF(X1..Xk)`, the new
   symbols lowest in the precedence, so `t -> sF(..)` orients), `--lpo` (a memoized lexicographic path
