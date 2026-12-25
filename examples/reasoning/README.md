@@ -441,8 +441,19 @@ end at 10 s on one fifth (429 problems, the schedule fitted without them): 345 a
 one long run picked per problem, were both measured and both did worse than the one schedule held out.
 Simulator, data, scripts and logs in `reasoning/receipts-sup-v23`.
 
+| sealed set | sup schedule | E 3.5.12 --auto | Vampire casc | all three | sup, neither other |
+|---|---|---|---|---|---|
+| `bench/test9.txt`, 300 (seed 20261219), schedule v20 | 252 | 247 | 271 | 277 | 2 (SET098-6, SET104-6) |
+
+Every one of the 252 proofs checked. test9 is drawn from the same pool as the training problems, so
+unlike test3 to test8 it includes GRP, SET, SYN and SWC (244 of its 300); it is not comparable with the
+earlier sets. On those 244: sup 215, E 210, Vampire 229. On the other 56: sup 37, E 37, Vampire 42.
+Schedule v19, run once on test9 afterwards for comparison, solves 242 (v20 gains 10, loses none). sup
+alone now solves more than E on a sealed set and is still behind Vampire, by 19. Hashes and logs in
+`reasoning/receipts-sup-v23/t9`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test8.txt`).
+rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test9.txt`, `bench/train2144.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
 ## Measured (receipts in the project files, `reasoning/receipts-hrn254-v4`)
