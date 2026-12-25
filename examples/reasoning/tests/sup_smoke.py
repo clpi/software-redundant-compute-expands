@@ -286,7 +286,7 @@ def main():
     # the other new options each still refute the group problem with a proof that checks
     for extra in (["--lpo"], ["--prec", "o"], ["--prec", "r"], ["--prec", "F"], ["--nwc", "3"], ["--lrs"], ["--urr"],
                   ["--kbow", "2", "--prec", "f"], ["--psel", "--sel", "5", "--heur", "e"], ["--initfirst", "--heur", "e"],
-                  ["--age", "3", "--ratio", "1"], ["--ac"], ["--simul"], ["--prec", "h", "--kbow", "3"],
+                  ["--age", "3", "--ratio", "1"], ["--ac"], ["--simul"], ["--smax"], ["--smax", "--simul", "--sel", "5"], ["--prec", "h", "--kbow", "3"],
                   ["--heur", "(1.Diversityweight(ConstPrio,1,1,1.5,1,1,-2,-2,0,0))", "--eexact"],
                   ["--heur", "(1.StaggeredWeight(ConstPrio,2),1.SymbolTypeweight(ConstPrio,10,7,-2,5,9999.9,2,1.5))", "--eexact"],
                   ["--heur", "(1.RelevanceLevelWeight2(PreferProcessed,0,1,2,1,1,1,200,200,2.5,9999.9,9999.9))", "--eexact"]):
