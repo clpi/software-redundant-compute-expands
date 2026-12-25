@@ -289,7 +289,10 @@ def main():
                   ["--age", "3", "--ratio", "1"], ["--ac"], ["--simul"], ["--smax"], ["--smax", "--simul", "--sel", "5"], ["--uord"], ["--uord", "--heur", "e"], ["--prec", "h", "--kbow", "3"],
                   ["--heur", "(1.Diversityweight(ConstPrio,1,1,1.5,1,1,-2,-2,0,0))", "--eexact"],
                   ["--heur", "(1.StaggeredWeight(ConstPrio,2),1.SymbolTypeweight(ConstPrio,10,7,-2,5,9999.9,2,1.5))", "--eexact"],
-                  ["--heur", "(1.RelevanceLevelWeight2(PreferProcessed,0,1,2,1,1,1,200,200,2.5,9999.9,9999.9))", "--eexact"]):
+                  ["--heur", "(1.RelevanceLevelWeight2(PreferProcessed,0,1,2,1,1,1,200,200,2.5,9999.9,9999.9))", "--eexact"],
+                  ["--heur", "e", "--eexact", "--presat", "--sos", "n", "--uord", "--ecanon", "--sel", "5", "--psel", "--kbow", "4", "--prec", "h"],
+                  ["--heur", "(1.ConjectureTermPrefixWeight(ConstPrio,1,3,0.1,5,0,0.1,1,4),1.FIFOWeight(ConstPrio))", "--eexact", "--sos", "0"],
+                  ["--kbow", "4", "--prec", "c"], ["--kbow", "2", "--kconst", "g", "--prec", "m"], ["--heur", "e", "--eexact", "--initfirst", "--presat"]):
         q = os.path.join(tmp, "bg_" + "_".join(x.strip("-") for x in extra) + ".p")
         open(q, "w").write(PROBLEMS["boolean_group"])
         good, note = prove(q, extra)
@@ -327,6 +330,21 @@ def main():
     report("uniqweight_input_order", firsts[True].endswith("+q(a) ") and not firsts[False].endswith("+q(a) "), str(firsts))
     good, note = prove(p, ["--uord"])
     report("uniqweight_input_order_checks", good, note)
+    # E's ConjectureTermPrefixWeight (--eexact): ~p(a) weighs 0.2 (p and a found in the conjecture's trie) + 0.1 ($true),
+    # q(b) 5 + 5 (neither found) + 0.1, at match 0.1 and miss 5 with all multipliers 1
+    p = os.path.join(tmp, "prefix.p")
+    open(p, "w").write("cnf(c1, axiom, q(b)).\ncnf(c2, axiom, p(X) | ~q(X)).\ncnf(g, negated_conjecture, ~p(a)).\n")
+    r = subprocess.run([exe, p, "--root", tmp, "--limit", "5", "--heur", "(1.ConjectureTermPrefixWeight(ConstPrio,1,3,0.1,5,0,1,1,1))", "--eexact"],
+                       capture_output=True, text=True, timeout=60, env={**os.environ, "SUP_TRACE": "1"})
+    giv = [l for l in r.stderr.splitlines() if l.startswith("given ")]
+    report("prefix_weight_values", any(l.endswith(" w 0.3 -p(a) ") for l in giv) and any(l.endswith(" w 10.1 +q(b) ") for l in giv), str(giv[:4]))
+    # --symw: the term order read from a file (weights and precedence ranks), and the proof still checks
+    w = os.path.join(tmp, "order.txt")
+    open(w, "w").write("W mult 5 9 ar2\nW inv 7 8 ar1\nW e 1 1 ar0\nW a 2 2 ar0\nW b 3 3 ar0\n")
+    q = os.path.join(tmp, "bg_symw.p")
+    open(q, "w").write(PROBLEMS["boolean_group"])
+    good, note = prove(q, ["--symw", w])
+    report("term_order_from_file_checks", good, note)
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
 
