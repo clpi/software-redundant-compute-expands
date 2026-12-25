@@ -1105,6 +1105,14 @@ static void flush(void) { for (long i = 0; i < NPEND; i++) keep_now(PEND[i]); NP
 static int occurs_in(int v, int t) { if (t == v) return 1; if (ISVAR(t) || T[t].gr) return 0; for (int i = 0; i < T[t].n; i++) if (occurs_in(v, ARG(t, i))) return 1; return 0; }
 static int PSTK[256];
 static int SIMPM;   /* --simul */
+static int SMAX;    /* --smax: superposition's ordering condition after unification: the literal used stays maximal in its clause instantiated */
+static int smax_ok(int c, int bank, int i) {   /* literal i of c (bank) is not smaller than another literal of c, both under the current unifier */
+    if (C[c].n < 2) return 1;
+    int li = inst(AT(c, i), bank), ok = 1;
+    for (int k = 0; k < C[c].n && ok; k++) if (k != i && !ISLAB(c, k) && lit_gt(SG(c, k), inst(AT(c, k), bank), SG(c, i), li)) ok = 0;
+    inst_reset();   /* the instances above are only for comparing; the result is built afresh */
+    return ok;
+}
 static int *RPV; static unsigned *RPS; static long CRP; static unsigned RPSTAMP;   /* rep_all's memo: one entry per term, valid for the call with stamp RPSTAMP */
 static int rep_rec(int t, int u, int v) {
     if (t == u) return v;
@@ -1134,6 +1142,7 @@ static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
                 int si = inst(ARG(ya, PSTK[0]), 1), oi = inst(ARG(ya, 1 - PSTK[0]), 1); inst_reset();
                 if (kbo(oi, si) == KGT) ok = 0;
             }
+            if (ok && SMAX && !(smax_ok(x, 0, i) && (C[y].sel >= 0 || smax_ok(y, 1, j)))) ok = 0;
             if (ok) {
                 NN = 0;
                 for (int k = 0; k < C[y].n; k++) push_lit(SG(y, k), k == j ? inst_rep(AT(y, k), 1, PSTK, depth, r, 0) : inst(AT(y, k), 1));
@@ -1163,7 +1172,7 @@ static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, 
             for (int j = 0; j < C[y].n && (REFUTED < 0 && !HALT); j++) {
                 if (SG(y, j) || !elig_into(y, j) || T[AT(y, j)].f != T[a].f) continue;
                 int m = NTR;
-                if (unify(a, 0, AT(y, j), 1)) {
+                if (unify(a, 0, AT(y, j), 1) && (!SMAX || (smax_ok(x, 0, i) && (C[y].sel >= 0 || smax_ok(y, 1, j))))) {
                     NN = 0;
                     for (int k = 0; k < C[x].n; k++) if (k != i) push_lit(SG(x, k), inst(AT(x, k), 0));
                     for (int k = 0; k < C[y].n; k++) if (k != j) push_lit(SG(y, k), inst(AT(y, k), 1));
@@ -1869,6 +1878,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--age") && i + 1 < argc) AGEPICKS = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--ac")) ACON = 1;
         else if (!strcmp(argv[i], "--simul")) SIMPM = 1;
+        else if (!strcmp(argv[i], "--smax")) SMAX = 1;
         else if (!strcmp(argv[i], "--eexact")) EEXACT = 1;
         else if (!strcmp(argv[i], "--heur") && i + 1 < argc) { const char *h = argv[++i];
             for (int j = i + 1; j < argc; j++) if (!strcmp(argv[j], "--eexact")) EEXACT = 1;   /* the weights are read here, so --eexact counts wherever it stands */
