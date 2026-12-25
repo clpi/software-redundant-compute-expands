@@ -7,7 +7,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - name: SPEC census controls
         run: sh gate/spec-census.sh selftest
       - name: SPEC census ratchet
