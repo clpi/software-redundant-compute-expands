@@ -48,24 +48,26 @@ the floor can only match or beat both ABC and ours.
 
 | circuit | ours | ABC best | floor |
 |---|---|---|---|
-| md5.turn, sha1.turn | 848 | 512 | 512 |
-| sha256.turn | 848 | 506 | 506 |
-| md5.band | 771 | 493 | 493 |
+| md5.turn, sha1.turn, sha256.turn | 848 | 506-512 | 502 |
+| md5.band | 771 | 493 | 472 |
 | sha1.band | 625 | 424 | 424 |
 | md5.pick | 291 | 228 | 228 |
-| qoi.slot | 329 | 213 | 213 |
+| qoi.slot | 329 | 213 | 200 |
 | crc32.tick | 452 | 198 | 198 |
 | md5.slot | 81 | 29 | 29 |
 | md5.shift | 45 | 19 | 19 |
 | sha1.step | 20 | 14 | 14 |
 | qoi.wrap, qoi.dist | 0 | 0 | 0 |
-| shared store (all 13) | 3,771 | 3,039 | **2,469** |
+| shared store (all 13) | 3,771 | 3,039 | **2,434** |
 
 ABC beats our sweep on every circuit that has logic in it. The shared store is where composition
 wins: each function takes the smallest proved circuit of any function equal to it (md5.turn and
 sha1.turn are one function), the 13 bests are swept into one store with sharing (2,588 ANDs), and
-ABC runs once more on that (2,469). That is 19% below ABC's best on the whole store and 35% below
-ours. All of it is proved equal to the circuits derived from the Idol source.
+ABC runs once more on that (2,469). A polish pass then reruns &deepsyn with three more seeds on
+every floor circuit, recomposes and polishes the shared store, keeping only proved improvements
+(2,434; three rotates are now one 502-AND circuit). That is 20% below ABC's best on the whole
+store and 35% below ours. All of it is proved equal to the circuits derived from the Idol source.
+The floor columns are "ABC best" from the first pass and "floor" after the polish.
 
 `run.sh` re-proves the committed floor circuits on every run (deterministic). Regenerating them
 (`ABC=/path/to/abc ./run.sh`) uses &deepsyn under a time limit, so a regenerated floor can differ;
@@ -73,8 +75,10 @@ it is only ever kept if proved.
 
 ## Open
 
-- Domain don't-cares are unused, by ABC and by us. j in 0..79 leaves 48 of 128 values free, and
-  every 32-bit value sits in a 64-bit word. A domain-aware pass could cut further.
+- Domain don't-cares: inferred to give nothing here, not measured. Every 32-bit value already
+  enters as 32 input bits (the high bits are constants), and the only free inputs are sha1's
+  j = 80..127, where the program's own completion (the last branch, as for j = 60..79) is already
+  the cheap one. Functions with real free space would need a domain-aware sweep.
 - Route A is Python. The Idol-native version (the evaluator written in Idol) is not done.
 - The floor is ABC's AND count. Mapped area or delay (LUTs, a cell library) is not measured.
 - Found on the way: `print(~5 + 1)` prints 4294967291 instead of -5. The compiler types the

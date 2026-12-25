@@ -1,6 +1,6 @@
 """Set the state-of-the-art floor with ABC, and keep the smaller of ours and ABC's, proved.
 
-  python3 -I floor.py ABC OUT [deepsyn_seconds]
+  python3 -I floor.py ABC OUT [deepsyn_seconds] [compose|polish]
 
 For every circuit wide.py exported (OUT/aig/*.aig, one per function plus ALL, the shared store)
 run ABC's strongest scripts for AND count, read each result back, and prove it equal to the
@@ -116,8 +116,48 @@ def compose(abc, out, order, T):
     return rows
 
 
+def polish(abc, out, T, seeds):
+    """Monotone: run &deepsyn with more seeds on the current floor of each circuit (functions
+    first, then recompose, then the shared store); keep a result only if proved and smaller."""
+    src, dst = os.path.join(out, "aig"), os.path.join(out, "floor")
+    log = []
+    def step(name):
+        cur = os.path.join(dst, name + ".aig")
+        for sd in seeds:
+            for scr in (f"&get -n; &deepsyn -T {T} -S {sd}; &put",
+                        f"strash; dc2; {C2}; &get -n; &deepsyn -T {T} -S {sd}; &put; {C2}"):
+                res, ands, dt, err = run_abc(abc, cur, scr, T)
+                before = header(cur)[4]
+                ok = res is not None and ands < before and prove_equal(os.path.join(src, name + ".aig"), res)
+                log.append({"circuit": name, "seed": sd, "ands": ands, "before": before, "kept": ok})
+                if ok:
+                    shutil.copy(res, cur)
+        print(f"polish {name}: {header(cur)[4]}", flush=True)
+    import wide
+    order = [m[0] for m in wide.MANIFEST]
+    for f in order:
+        if header(os.path.join(dst, f + ".aig"))[4] > 0:
+            step(f)
+    prev_all = os.path.join(dst, "ALL.aig")
+    keep = os.path.join(dst, "ALL.before_recompose.aig")
+    shutil.copy(prev_all, keep)
+    comp = compose(abc, out, order, T)
+    if header(keep)[4] < header(prev_all)[4]:
+        shutil.copy(keep, prev_all)  # recomposing never makes the shared floor worse
+    os.remove(keep)
+    step("ALL")
+    return comp, log
+
+
 def main(abc, out, T="30", only_compose=""):
     T = int(T)
+    if only_compose == "polish":
+        comp, log = polish(abc, out, T, [1, 2, 3])
+        with open(os.path.join(out, "floor_polish.jsonl"), "w") as fh:
+            for r in log:
+                fh.write(json.dumps(r, sort_keys=True) + "\n")
+        print(json.dumps({k: v for k, v in comp.items() if k != "per_function_after_sharing"}, indent=1))
+        return
     if only_compose:
         import wide
         comp = compose(abc, out, [m[0] for m in wide.MANIFEST], T)

@@ -1,15 +1,15 @@
-ALL: derived 3771, floor 2469, proved equal True
+ALL: derived 3771, floor 2434, proved equal True
 crc32.tick: derived 452, floor 198, proved equal True
-md5.band: derived 771, floor 493, proved equal True
+md5.band: derived 771, floor 472, proved equal True
 md5.pick: derived 291, floor 228, proved equal True
 md5.shift: derived 45, floor 19, proved equal True
 md5.slot: derived 81, floor 29, proved equal True
-md5.turn: derived 848, floor 512, proved equal True
+md5.turn: derived 848, floor 502, proved equal True
 qoi.dist: derived 0, floor 0, proved equal True
-qoi.slot: derived 329, floor 213, proved equal True
+qoi.slot: derived 329, floor 200, proved equal True
 qoi.wrap: derived 0, floor 0, proved equal True
 sha1.band: derived 625, floor 424, proved equal True
 sha1.step: derived 20, floor 14, proved equal True
-sha1.turn: derived 848, floor 512, proved equal True
-sha256.turn: derived 848, floor 506, proved equal True
+sha1.turn: derived 848, floor 502, proved equal True
+sha256.turn: derived 848, floor 502, proved equal True
 FLOOR PASS
