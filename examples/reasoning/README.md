@@ -427,6 +427,20 @@ RelevanceLevelWeight2, StaggeredWeight, SymbolTypeweight) weigh like Refinedweig
 appear in E's settings for the logic calculi (LCL) it solves quickly. Hashes, logs and every strategy's
 measurements in `reasoning/receipts-sup-v19`.
 
+Schedule v20, built from a training pool 3.6 times the size of the development set. The pool is every
+Unsatisfiable CNF problem in the TPTP subset not already used in any list (2,444), less the 300 drawn
+and frozen as `test9` before any run (seed 20261219): 2,144 problems, listed in `bench/train2144.txt`.
+36 strategies ran at 1 s on all of them, and the 9 strongest at 8 s on the 419 that none proves in 1 s
+(45,126 proofs, every one checked, none rejected). Three of them are E's settings run with the
+`--eexact` rules and `--csr`: at 1 s they are the two best single strategies (1,416 and 1,403 of 2,144,
+the best earlier one 1,391), and at 8 s they prove 61 of the 419 hard problems, 32 that no other
+strategy proves. The greedy cover over all of it gives a 16-slice schedule. Fitted on four fifths of the
+pool and scored on the fifth left out, five ways: 1,726 against 1,668 for the earlier schedule. End to
+end at 10 s on one fifth (429 problems, the schedule fitted without them): 345 against 337 (9 gained,
+1 lost). A picker that chooses short slices per problem from problem features, and a short prefix with
+one long run picked per problem, were both measured and both did worse than the one schedule held out.
+Simulator, data, scripts and logs in `reasoning/receipts-sup-v23`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
 rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test8.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
