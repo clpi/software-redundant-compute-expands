@@ -472,7 +472,10 @@ static int find_reflect(int sg, int at) {
    clause never enters a proof, so the checker is unaffected). */
 static long ACDEL, ACRES; static int ACON, *ACF, CACF, NACSYM; static int *ACM; static long CACM; static int ACAX[512], NACAX;   /* ACAX: the input clauses that make each AC symbol commutative and associative */
 static int acn(int t);
+static int ACBIG;   /* an AC chain too long to sort (shared terms can double its length at every level): left as it is */
 static void acn_flat(int f, int t, int **v, int *n, int *c) {
+    if (ACBIG) return;
+    if (*n >= 4096) { ACBIG = 1; return; }
     if (!ISVAR(t) && T[t].f == f) { for (int i = 0; i < 2; i++) acn_flat(f, ARG(t, i), v, n, c); return; }
     if (*n >= *c) { *c = *c ? *c * 2 : 16; *v = xrealloc(*v, *c * sizeof(int)); } (*v)[(*n)++] = t;
 }
@@ -485,9 +488,10 @@ static int acn(int t) {   /* AC normal form: AC chains flattened, sorted by term
     if (n > 64) return t;
     for (int i = 0; i < n; i++) a[i] = acn(ARG(t, i));
     if (f < CACF && ACF[f] && n == 2) {
-        int *v = NULL, nv = 0, cv = 0; acn_flat(f, a[0], &v, &nv, &cv); acn_flat(f, a[1], &v, &nv, &cv);
-        qsort(v, nv, sizeof(int), icmp);
-        r = v[nv - 1]; for (int i = nv - 2; i >= 0; i--) { int b[2] = { v[i], r }; r = mk(f, 2, b); }
+        int *v = NULL, nv = 0, cv = 0; ACBIG = 0; acn_flat(f, a[0], &v, &nv, &cv); acn_flat(f, a[1], &v, &nv, &cv);
+        if (ACBIG) r = mk(f, n, a);   /* not normalized: AC deletion and AC resolution then just miss this term (they never wrongly fire) */
+        else { qsort(v, nv, sizeof(int), icmp);
+            r = v[nv - 1]; for (int i = nv - 2; i >= 0; i--) { int b[2] = { v[i], r }; r = mk(f, 2, b); } }
         free(v);
     } else r = mk(f, n, a);
     if (t < CACM) ACM[t] = r;
@@ -1101,11 +1105,20 @@ static void flush(void) { for (long i = 0; i < NPEND; i++) keep_now(PEND[i]); NP
 static int occurs_in(int v, int t) { if (t == v) return 1; if (ISVAR(t) || T[t].gr) return 0; for (int i = 0; i < T[t].n; i++) if (occurs_in(v, ARG(t, i))) return 1; return 0; }
 static int PSTK[256];
 static int SIMPM;   /* --simul */
-static int rep_all(int t, int u, int v) {   /* t with every occurrence of u replaced by v */
+static int *RPV; static unsigned *RPS; static long CRP; static unsigned RPSTAMP;   /* rep_all's memo: one entry per term, valid for the call with stamp RPSTAMP */
+static int rep_rec(int t, int u, int v) {
     if (t == u) return v;
     if (ISVAR(t) || T[t].n == 0) return t;
-    int a[MAXARITY], ch = 0; for (int i = 0; i < T[t].n; i++) { a[i] = rep_all(ARG(t, i), u, v); ch |= a[i] != ARG(t, i); }
-    return ch ? mk(T[t].f, T[t].n, a) : t;
+    if (t >= CRP) { long nc = CRP ? CRP : 1 << 16; while (nc <= t) nc *= 2; RPV = xrealloc(RPV, nc * sizeof(int)); RPS = xrealloc(RPS, nc * sizeof(unsigned)); memset(RPS + CRP, 0, (nc - CRP) * sizeof(unsigned)); CRP = nc; }
+    if (RPS[t] == RPSTAMP) return RPV[t];   /* a shared subterm is visited once per call, so a term built by doubling costs its size, not 2^depth */
+    int a[MAXARITY], ch = 0; for (int i = 0; i < T[t].n; i++) { a[i] = rep_rec(ARG(t, i), u, v); ch |= a[i] != ARG(t, i); }
+    int r = ch ? mk(T[t].f, T[t].n, a) : t;
+    if (t < CRP) { RPS[t] = RPSTAMP; RPV[t] = r; }
+    return r;
+}
+static int rep_all(int t, int u, int v) {   /* t with every occurrence of u replaced by v */
+    if (++RPSTAMP == 0) { if (RPS) memset(RPS, 0, CRP * sizeof(unsigned)); RPSTAMP = 1; }
+    return rep_rec(t, u, v);
 }
 /* superposition: positive equation i of x (bank 0), side d, into every eligible literal of y (bank 1) */
 static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
