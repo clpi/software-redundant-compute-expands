@@ -1,0 +1,69 @@
+md5.turn: A 854 ANDs, B 854, A==B on domain: structural
+md5.band: A 774 ANDs, B 773, A==B on domain: UNSAT
+md5.shift: A 72 ANDs, B 99, A==B on domain: UNSAT
+md5.slot: A 113 ANDs, B 106, A==B on domain: UNSAT
+md5.pick: A 294 ANDs, B 293, A==B on domain: UNSAT
+sha1.turn: A 854 ANDs, B 854, A==B on domain: structural
+sha1.band: A 787 ANDs, B 788, A==B on domain: UNSAT
+sha1.step: A 34 ANDs, B 29, A==B on domain: UNSAT
+sha256.turn: A 854 ANDs, B 1937, A==B on domain: UNSAT
+crc32.tick: A 774 ANDs, B None, A==B on domain: route B refused: no body in the IR
+qoi.wrap: A 0 ANDs, B 0, A==B on domain: structural
+qoi.dist: A 0 ANDs, B 1721, A==B on domain: UNSAT
+qoi.slot: A 324 ANDs, B 324, A==B on domain: structural
+md5.turn: binary 200 points, 0 mismatches
+md5.band: binary 200 points, 0 mismatches
+md5.shift: binary 200 points, 0 mismatches
+md5.slot: binary 200 points, 0 mismatches
+md5.pick: binary 200 points, 0 mismatches
+sha1.turn: binary 200 points, 0 mismatches
+sha1.band: binary 200 points, 0 mismatches
+sha1.step: binary 200 points, 0 mismatches
+sha256.turn: binary 200 points, 0 mismatches
+crc32.tick: binary 200 points, 0 mismatches
+qoi.wrap: binary 200 points, 0 mismatches
+qoi.dist: binary 200 points, 0 mismatches
+qoi.slot: binary 200 points, 0 mismatches
+{
+ "ands_A_sum": 5734,
+ "ands_shared_store": 3771,
+ "ands_swept_alone_sum": 5152,
+ "binary_mismatches": 0,
+ "binary_points": 2600,
+ "functions": 13,
+ "incremental": {
+  "cpu_s": 0.32,
+  "nodes_seen": 13512,
+  "proved": 768,
+  "refuted": 55,
+  "sat_calls": 1619,
+  "strash_hits": 7512
+ },
+ "incremental_equals_scratch": true,
+ "proved": 12,
+ "refuted": [],
+ "route_B_refused_expected": {
+  "crc32.tick": "reads a table the program builds at run time"
+ },
+ "scratch_every_prefix": {
+  "cpu_s": 1.9,
+  "sat_calls": 10180
+ },
+ "store_A_is_B": [
+  "md5.turn",
+  "md5.band",
+  "md5.shift",
+  "md5.slot",
+  "md5.pick",
+  "sha1.turn",
+  "sha1.band",
+  "sha1.step",
+  "sha256.turn",
+  "qoi.wrap",
+  "qoi.dist",
+  "qoi.slot"
+ ],
+ "store_binary_mismatches": 0,
+ "unproved": []
+}
+WIDE PASS
