@@ -2029,7 +2029,7 @@ static int dpll(void) {
     return nc;
 }
 /* CDCL over the label clauses (the default; --olddpll keeps the DPLL above): two watched literals per
-   clause, first-UIP learning, phase saving, activity order. Each learned clause is built as the chain of
+   clause, first-UIP learning, phase saving, and the DPLL's own decisions. Each learned clause is the chain of
    binary resolution steps that derives it (finish R_RES), so a refutation is checked step by step exactly as
    the DPLL's was. The watches and learned clauses persist from one call to the next; each call starts from an
    empty assignment and reaches a model close to the last one through the saved phases. */
@@ -2040,7 +2040,7 @@ static int **SW; static int *NSW, *CSW;
 static int *SUNIT; static long NSUNIT, CSUNIT;
 static long PATT;
 static int SVC; static int *SLEV, *SREAS, *SPOS, *STRAIL, *SOCCV; static char *SOCC; static double *SACT; static double SINC = 1;
-static long STN, SQH, NSOCC, CSOCC; static int SDL;
+static long STN, SQH, NSOCC, CSOCC, DPTR; static int SDL;
 static void s_vars(void) {
     if (NNM <= SVC) return;
     int nc = SVC ? SVC : 256; while (nc < NNM) nc *= 2;
@@ -2066,7 +2066,7 @@ static void s_assign(int l, int reason) { int v = l >> 1; ASG[v] = (signed char)
 static void s_cancel(int lev) {   /* back to decision level lev */
     long keep = STN;
     while (keep > 0 && SLEV[STRAIL[keep - 1] >> 1] > lev) { int v = STRAIL[keep - 1] >> 1; PHASE[v] = (char)ASG[v]; ASG[v] = -1; keep--; }
-    STN = keep; if (SQH > STN) SQH = STN; SDL = lev;
+    STN = keep; if (SQH > STN) SQH = STN; SDL = lev; DPTR = 0;
 }
 static int s_prop(void) {   /* -1 no conflict, -2 over budget, else the false label clause */
     while (SQH < STN) {
@@ -2109,7 +2109,7 @@ static int s_refute(int confl) {   /* a conflict at level 0: resolve down to the
 static int cdcl(void) {   /* -1 a model (in MODEL), -2 over budget, else the empty clause */
     s_vars();
     for (int v = 0; v < NNM; v++) ASG[v] = -1;
-    STN = SQH = 0; SDL = 0;
+    STN = SQH = 0; SDL = 0; DPTR = 0;
     while (PATT < NPCL) { s_attach(PCL[PATT++]); if (REFUTED >= 0) return REFUTED; }
     for (long u = 0; u < NSUNIT; u++) {
         int c = SUNIT[u], l = slit(c, 0), val = slv(l);
@@ -2139,10 +2139,17 @@ static int cdcl(void) {   /* -1 a model (in MODEL), -2 over budget, else the emp
             s_assign(slit(cur, ui), cur);
             continue;
         }
-        int best = -1; double ba = -1;
-        for (long q = 0; q < NSOCC; q++) { int v = SOCCV[q]; if (ASG[v] < 0 && SACT[v] > ba) { ba = SACT[v]; best = v; } }
-        if (best < 0) { for (int v = 0; v < NNM; v++) MODEL[v] = ASG[v] < 0 ? PHASE[v] : ASG[v]; return -1; }
-        SDL++; s_assign(2 * best + (PHASE[best] ? 1 : 0), -1);
+        /* a decision as the DPLL made it, so the names chosen (and so the clauses kept active) stay the same:
+           in the first label clause not yet true, make true a literal that agrees with the last model if one does,
+           else the first open one. The scan restarts after a backjump, which can make a clause false again. */
+        int dc = -1, di = -1;
+        for (; DPTR < NPCL && dc < 0; DPTR++) {
+            int c = PCL[DPTR], sat = 0, op = -1, pref = -1;
+            for (int q = 0; q < C[c].n && !sat; q++) { int l = slit(c, q), x = slv(l); if (x == 1) sat = 1; else if (x < 0) { if (op < 0) op = q; if (pref < 0 && (l & 1) == PHASE[l >> 1]) pref = q; } }
+            if (!sat && op >= 0) { dc = c; di = pref >= 0 ? pref : op; break; }
+        }
+        if (dc < 0) { for (int v = 0; v < NNM; v++) MODEL[v] = ASG[v] < 0 ? PHASE[v] : ASG[v]; return -1; }
+        SDL++; s_assign(slit(dc, di), -1);
     }
 }
 static void sat_update(void) {
