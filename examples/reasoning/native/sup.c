@@ -2068,11 +2068,19 @@ static void s_cancel(int lev) {   /* back to decision level lev */
     while (keep > 0 && SLEV[STRAIL[keep - 1] >> 1] > lev) { int v = STRAIL[keep - 1] >> 1; PHASE[v] = (char)ASG[v]; ASG[v] = -1; keep--; }
     STN = keep; if (SQH > STN) SQH = STN; SDL = lev; DPTR = 0;
 }
+/* the SAT work budget per call, and --limit: every scan below is charged, and the time limit is looked at
+   every 4096 units, so one call stops near the limit whatever the label clauses are */
+static long SLASTCK;
+static int s_over(void) {
+    if (SATWORK > 40000000) return 1;
+    if (SATWORK - SLASTCK >= 4096) { SLASTCK = SATWORK; halt_check(); }
+    return HALT;
+}
 static int s_prop(void) {   /* -1 no conflict, -2 over budget, else the false label clause */
     while (SQH < STN) {
         int fl = STRAIL[SQH++] ^ 1;   /* this literal just became false */
         int *ws = SW[fl]; long n = NSW[fl], i = 0, j = 0;
-        SATWORK += n; if (SATWORK > 40000000) return -2;
+        SATWORK += n + 1; if (s_over()) return -2;
         while (i < n) {
             int k = ws[i++]; scl *s = &SC[k]; int c = s->c;
             if (slit(c, s->w0) == fl) { int t = s->w0; s->w0 = s->w1; s->w1 = t; }   /* w1 is the false one */
@@ -2092,6 +2100,7 @@ static int s_prop(void) {   /* -1 no conflict, -2 over budget, else the false la
 /* resolve cur with the reason of its latest literal at level lev (any level when lev < 0) */
 static int s_resolve_latest(int cur, int lev) {
     int bi = -1, bp = -1;
+    SATWORK += C[cur].n + 1; if (s_over()) return -2;
     for (int q = 0; q < C[cur].n; q++) { int v = lab_var(cur, q); if ((lev < 0 || SLEV[v] == lev) && SPOS[v] > bp) { bp = SPOS[v]; bi = q; } }
     int v = lab_var(cur, bi), r = SREAS[v]; if (r < 0) return -2;
     int ri = -1; for (int q = 0; q < C[r].n; q++) if (lab_var(r, q) == v) ri = q;
@@ -2109,7 +2118,7 @@ static int s_refute(int confl) {   /* a conflict at level 0: resolve down to the
 static int cdcl(void) {   /* -1 a model (in MODEL), -2 over budget, else the empty clause */
     s_vars();
     for (int v = 0; v < NNM; v++) ASG[v] = -1;
-    STN = SQH = 0; SDL = 0; DPTR = 0;
+    STN = SQH = 0; SDL = 0; DPTR = 0; SLASTCK = SATWORK;
     while (PATT < NPCL) { s_attach(PCL[PATT++]); if (REFUTED >= 0) return REFUTED; }
     for (long u = 0; u < NSUNIT; u++) {
         int c = SUNIT[u], l = slit(c, 0), val = slv(l);
@@ -2145,6 +2154,7 @@ static int cdcl(void) {   /* -1 a model (in MODEL), -2 over budget, else the emp
         int dc = -1, di = -1;
         for (; DPTR < NPCL && dc < 0; DPTR++) {
             int c = PCL[DPTR], sat = 0, op = -1, pref = -1;
+            SATWORK += C[c].n + 1; if (s_over()) return -2;
             for (int q = 0; q < C[c].n && !sat; q++) { int l = slit(c, q), x = slv(l); if (x == 1) sat = 1; else if (x < 0) { if (op < 0) op = q; if (pref < 0 && (l & 1) == PHASE[l >> 1]) pref = q; } }
             if (!sat && op >= 0) { dc = c; di = pref >= 0 ? pref : op; break; }
         }

@@ -93,6 +93,15 @@ def main():
         good, note = prove(p, extra)
         report(nm, good, note)
 
+    # a label-clause set that is hard for resolution (pigeonhole 13 into 12) must still stop near --limit
+    import time
+    p = os.path.join(tmp, "pigeonhole_13.p")
+    open(p, "w").write(php(13))
+    t0 = time.time()
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "2"], capture_output=True, text=True, timeout=60).stdout
+    el = time.time() - t0
+    report("sat_stops_near_limit", el < 4.0, f"{el:.2f} s " + (out.strip().splitlines()[0] if out.strip() else ""))
+
     # two parts that subsume each other but are not variants must get two names (the checker wants a
     # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
     p = os.path.join(tmp, "names.p")
