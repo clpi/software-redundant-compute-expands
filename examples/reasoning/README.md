@@ -452,6 +452,22 @@ Schedule v19, run once on test9 afterwards for comparison, solves 242 (v20 gains
 alone now solves more than E on a sealed set and is still behind Vampire, by 19. Hashes and logs in
 `reasoning/receipts-sup-v23/t9`.
 
+Splitting (AVATAR) gets a CDCL solver. sup already split clauses into named parts, but the label clauses
+went to a small DPLL that started over at every new clause and scanned every clause at every step: on
+SYN457-1 that was 99% of the run time. The new solver keeps two watched literals per clause, learns at the
+first unique implication point, keeps its watches and learned clauses from one call to the next, and makes
+the same choice the DPLL made wherever the DPLL would, so case splits pick the same names as before. Each
+learned clause is written as the chain of binary resolution steps that derives it, so check_gen.py checks
+the SAT part of a proof as it checked the DPLL's (`--olddpll` keeps the DPLL). SYN457-1 goes from a 10 s
+timeout to 0.07 s, SYN470-1 to 0.02 s, SYN488-1 from 8.3 s to 0.02 s. On the training pool at 1 s, each of
+the 15 strategies that split proves 20 to 64 more problems; at 8 s on its 419 hard problems, tge goes from
+16 to 39. End to end at 10 s with schedule v20 unchanged: 355 against 350 on 429 held-out training problems
+(5 gained, none lost), and 256 against 252 on test9 (4 gained, none lost; test9 is spent, so this is a
+development number). Every proof checked. Rebuilding the schedule around the new solver gains nothing
+held out (1,768 against 1,767), so v20 stays. Of the 25 test9 problems E or Vampire proves and sup did not,
+17 are now proved within 10 s by at least one of sup's 36 strategies; 8 by none. Receipts in
+`reasoning/receipts-sup-v24`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
 rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test9.txt`, `bench/train2144.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.

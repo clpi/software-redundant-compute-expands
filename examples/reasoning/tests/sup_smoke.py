@@ -80,6 +80,28 @@ def main():
         good, note = prove(p)
         report(name, good, note)
 
+    # the label clauses go to a CDCL solver (default) or the old DPLL (--olddpll): pigeonhole over ground
+    # literals, where every clause splits into named parts and the refutation is the SAT solver's
+    def php(n):
+        rows = [f"cnf(p{i}, axiom, {' | '.join(f'p(i{i},h{h})' for h in range(n - 1))})." for i in range(n)]
+        rows += [f"cnf(x{i}_{j}_{h}, negated_conjecture, ~p(i{i},h{h}) | ~p(i{j},h{h}))."
+                 for h in range(n - 1) for i in range(n) for j in range(i + 1, n)]
+        return "\n".join(rows) + "\n"
+    for n, extra, nm in ((4, [], "pigeonhole_4_cdcl"), (4, ["--olddpll"], "pigeonhole_4_olddpll"), (6, [], "pigeonhole_6_cdcl")):
+        p = os.path.join(tmp, nm + ".p")
+        open(p, "w").write(php(n))
+        good, note = prove(p, extra)
+        report(nm, good, note)
+
+    # a label-clause set that is hard for resolution (pigeonhole 13 into 12) must still stop near --limit
+    import time
+    p = os.path.join(tmp, "pigeonhole_13.p")
+    open(p, "w").write(php(13))
+    t0 = time.time()
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "2"], capture_output=True, text=True, timeout=60).stdout
+    el = time.time() - t0
+    report("sat_stops_near_limit", el < 4.0, f"{el:.2f} s " + (out.strip().splitlines()[0] if out.strip() else ""))
+
     # two parts that subsume each other but are not variants must get two names (the checker wants a
     # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
     p = os.path.join(tmp, "names.p")
