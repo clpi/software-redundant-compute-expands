@@ -1,0 +1,25 @@
+#!/bin/bash
+# sup on first-order (fof) problems: fof/fof2cnf.py converts, sup proves the clauses in the time left,
+# check_fof.py checks the conversion and check_gen.py the proof. 10 s per problem in all, 4 at a time.
+# usage: ROOT=TPTP_DIR bench/run_fof.sh LIST OUTDIR > results.txt   (env SUP (default native/supsched), LIMIT)
+# a line per problem: PROBLEM STATUS SECONDS VERDICT, where SECONDS counts conversion and search together
+# and VERDICT is CHECKED only if both checkers pass
+RS=$(cd "$(dirname "$0")/.." && pwd)
+R=${ROOT:?set ROOT to the TPTP directory}; S=${SUP:-$RS/native/supsched}; O=$2; mkdir -p "$O"; L=${LIMIT:-10}
+one() { p=$1; b=$(echo $p | tr / _); t0=$(date +%s.%N); st=""
+  timeout $L python3 $RS/fof/fof2cnf.py $R/$p --root $R $O/$b.cnf.p $O/$b.cert.json > /dev/null 2>&1; rc=$?
+  rem=$(awk -v a=$t0 -v b=$(date +%s.%N) -v l=$L 'BEGIN { printf "%.2f", l - (b - a) }')
+  if [ $rc = 0 ] && awk -v r=$rem 'BEGIN { exit !(r > 0.2) }'; then
+    out=$(timeout $(awk -v r=$rem 'BEGIN { printf "%d", r + 5 }') $S $O/$b.cnf.p --root $O --limit $rem --proof-json $O/$b.json 2>&1)
+    st=$(echo "$out" | grep -o "SZS status [A-Za-z]*" | cut -d' ' -f3)
+  else st=${st:-ConversionFailed}; fi
+  sec=$(awk -v a=$t0 -v b=$(date +%s.%N) 'BEGIN { printf "%.2f", b - a }')
+  ck=none
+  if [ "$st" = Unsatisfiable ]; then
+    c1=$(timeout 300 python3 $RS/fof/check_fof.py $R/$p $O/$b.cnf.p $O/$b.cert.json --root $R | tail -1)
+    c2=$(timeout 120 python3 $RS/check_gen.py $O/$b.cnf.p $O/$b.json --root $O | tail -1)
+    case "$c1" in CHECKED*) case "$c2" in CHECKED*) ck=CHECKED;; *) ck="proof:${c2:0:50}";; esac;; *) ck="conversion:${c1:0:50}";; esac
+  fi
+  echo "$p ${st:-crash} $sec $ck"; }
+export -f one; export R S O L RS
+cat $1 | xargs -P 4 -I{} bash -c 'one {}'
