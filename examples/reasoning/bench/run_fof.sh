@@ -10,9 +10,10 @@ R=${ROOT:?set ROOT to the TPTP directory}; S=${SUP:-$RS/native/supsched}; O=$2; 
 # first-order problems have their own schedule (native/sup_fof.schedule), learned on first-order training problems
 [ -z "$SUP_SCHED" ] && [ -r $RS/native/sup_fof.schedule ] && SUP_SCHED=$RS/native/sup_fof.schedule
 one() { p=$1; b=$(echo "$p" | tr / _); t0=$(date +%s.%N); st=""
-  timeout $L python3 $RS/fof/fof2cnf.py $R/$p --root $R $O/$b.cnf.p $O/$b.cert.json > /dev/null 2>&1; rc=$?
+  left() { awk -v a=$t0 -v b=$(date +%s.%N) -v l=$L 'BEGIN { r = l - (b - a); printf "%.2f", r > 0 ? r : 0.01 }'; }   # both conversions share the one limit
+  timeout $(left) python3 $RS/fof/fof2cnf.py "$R/$p" --root $R $O/$b.cnf.p $O/$b.cert.json > /dev/null 2>&1; rc=$?
   alt=""; if [ $rc = 0 ] && [ "$FOF_SINE" != none ] && grep -q "@alt" "${SUP_SCHED:-$RS/native/sup.schedule}"; then
-    timeout $L python3 $RS/fof/fof2cnf.py $R/$p --root $R --sine ${FOF_SINE:-1.2:1000} $O/$b.alt.p $O/$b.alt.json > /dev/null 2>&1 && alt=$O/$b.alt.p; fi
+    timeout $(left) python3 $RS/fof/fof2cnf.py "$R/$p" --root $R --sine ${FOF_SINE:-1.2:1000} $O/$b.alt.p $O/$b.alt.json > /dev/null 2>&1 && alt=$O/$b.alt.p; fi
   rem=$(awk -v a=$t0 -v b=$(date +%s.%N) -v l=$L 'BEGIN { printf "%.2f", l - (b - a) }')
   if [ $rc = 0 ] && awk -v r=$rem 'BEGIN { exit !(r > 0.2) }'; then
     out=$(SUP_ALT=$alt timeout $(awk -v r=$rem 'BEGIN { printf "%d", r + 5 }') $S $O/$b.cnf.p --root $O --limit $rem --proof-json $O/$b.json 2>&1)
@@ -22,10 +23,10 @@ one() { p=$1; b=$(echo "$p" | tr / _); t0=$(date +%s.%N); st=""
   ck=none
   if [ "$st" = Unsatisfiable ]; then
     f=cnf; echo "$out" | grep -q "^% strategy.*@alt" && f=alt   # the clause file the proof refutes
-    c1=$(timeout 300 python3 $RS/fof/check_fof.py $R/$p $O/$b.$f.p $O/$b.$( [ $f = cnf ] && echo cert || echo alt ).json --root $R | tail -1)
+    c1=$(timeout 300 python3 $RS/fof/check_fof.py "$R/$p" $O/$b.$f.p $O/$b.$( [ $f = cnf ] && echo cert || echo alt ).json --root $R | tail -1)
     c2=$(timeout 120 python3 $RS/check_gen.py $O/$b.$f.p $O/$b.json --root $O | tail -1)
     case "$c1" in CHECKED*) case "$c2" in CHECKED*) ck=CHECKED;; *) ck="proof:${c2:0:50}";; esac;; *) ck="conversion:${c1:0:50}";; esac
   fi
   echo "$p ${st:-crash} $sec $ck"; }
 export -f one; export R S O L RS FOF_SINE SUP_SCHED
-cat "$1" | xargs -P 4 -I{} bash -c 'one "{}"'
+cat "$1" | xargs -P 4 -I{} bash -c 'one "$1"' _ {}   # each entry is an argument, never part of the script

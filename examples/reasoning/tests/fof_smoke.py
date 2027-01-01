@@ -118,6 +118,18 @@ def main():
         r = run(os.path.join(FOF, "fof2cnf.py"), path, "--root", tmp, path + ".cnf.p", path + ".json", timeout=60)
         el = time.time() - t0
         report(nm, r.returncode != 0 and el < 10, f"{el:.2f} s {r.stderr.strip().splitlines()[-1][-60:] if r.stderr.strip() else ''}")
+    # the reader refuses a formula it would have to cut short, and an include outside the root
+    for nm, text in (("cut_short_formula_refused", "fof(a, axiom, p & q | r).\nfof(g, conjecture, r).\n"),
+                     ("include_outside_root_refused", "include('../etc/x.ax').\nfof(g, conjecture, r).\n")):
+        path = os.path.join(tmp, nm + ".p")
+        open(path, "w").write(text)
+        r = run(os.path.join(FOF, "fof2cnf.py"), path, "--root", tmp, path + ".cnf.p", path + ".json")
+        report(nm, r.returncode != 0, r.stderr.strip().splitlines()[-1][-70:] if r.stderr.strip() else "")
+    # two anonymous variables are two variables
+    sys.path.insert(0, FOF)
+    import fofparse
+    f = fofparse._P(fofparse.tokens("p(_, _)")).formula()
+    report("anonymous_variables_fresh", f[2][0] != f[2][1], str(f[2]))
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
 
@@ -162,11 +174,14 @@ def main():
             d["formula"] = d["formula"].replace(old + "(", new + "(")
         return txt.replace(old + "(", new + "("), c
 
-    def unnegated(txt, c):      # the conjecture asserted instead of denied
-        for s in c["sources"]:
-            if s["negated"]:
-                s["formula"] = "! [X1] : older(sK9(X1), X1)"
-        return txt, c
+    def unnegated(txt, c):      # the conjecture asserted instead of denied, with clauses that fit the wrong formula
+        gi = next(i for i, s in enumerate(c["sources"]) if s["negated"])
+        c["sources"][gi]["formula"] = "! [X9] : older(sK9(X9), X9)"
+        keep = [cl for cl in c["clauses"] if not (cl[1] == "src" and cl[2] == gi)]
+        lines = [l for l in txt.splitlines() if l and not any(l.startswith(f"cnf({cl[0]},") for cl in c["clauses"]
+                                                              if cl[1] == "src" and cl[2] == gi)]
+        c["clauses"] = keep + [["goalwrong", "src", gi]]
+        return "\n".join(lines) + "\ncnf(goalwrong,negated_conjecture,( older(sK9(X9),X9) )).\n", c
 
     def one_by_one(txt, c):     # g1 and g2 negated separately: ~p & ~q instead of ~(p & q)
         for s in c["sources"]:

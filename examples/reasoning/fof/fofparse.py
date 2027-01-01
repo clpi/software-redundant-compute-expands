@@ -60,6 +60,9 @@ class _P:
 
     def term(self):
         w = self.eat()
+        if w == "_":                      # each anonymous variable is its own variable
+            self.anon = getattr(self, "anon", 0) + 1
+            return ("var", f"_Anon{self.anon}")
         if w[0].isupper() or w[0] == "_":
             return ("var", w)
         args = []
@@ -162,13 +165,18 @@ def read(path, root, select=None, _state=None):
                         sel.add(w)
                 p.eat("]")
             p.eat(")"); p.eat(".")
-            got = read(os.path.join(root, fn.strip("'")), root, None, (chain, count))
+            inc = os.path.realpath(os.path.join(root, fn.strip("'")))
+            if os.path.commonpath([inc, os.path.realpath(root)]) != os.path.realpath(root):
+                raise SyntaxError("include outside the root: " + fn)
+            got = read(inc, root, None, (chain, count))
             out += got if sel is None else [e for e in got if e[0] in sel]   # a selection covers nested includes too
             continue
         if kw not in ("fof", "cnf"):
             raise SyntaxError("unsupported entry " + kw)
         p.eat("("); name = p.eat(); p.eat(","); role = p.eat(); p.eat(",")
         f = p.formula()
+        if p.peek() not in (",", ")"):   # a formula never continues past its parse: refuse rather than cut it short
+            raise SyntaxError(f"formula {name} does not end where it should: {p.peek()!r}")
         depth = 0
         while not (depth == 0 and p.peek() == ")"):   # annotations: skipped
             w = p.eat()
