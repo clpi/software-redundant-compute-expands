@@ -444,6 +444,7 @@ Simulator, data, scripts and logs in `reasoning/receipts-sup-v23`.
 | sealed set | sup schedule | E 3.5.12 --auto | Vampire casc | all three | sup, neither other |
 |---|---|---|---|---|---|
 | `bench/test9.txt`, 300 (seed 20261219), schedule v20 | 252 | 247 | 271 | 277 | 2 (SET098-6, SET104-6) |
+| `bench/test10.txt`, 300 first-order (seed 20261220), checked front end, `sup_fof.schedule` | 207 | 205 | 238 | 251 | 1 (SEU192+2) |
 
 Every one of the 252 proofs checked. test9 is drawn from the same pool as the training problems, so
 unlike test3 to test8 it includes GRP, SET, SYN and SWC (244 of its 300); it is not comparable with the
@@ -468,7 +469,30 @@ held out (1,768 against 1,767), so v20 stays. Of the 25 test9 problems E or Vamp
 17 are now proved within 10 s by at least one of sup's 36 strategies; 8 by none. Receipts in
 `reasoning/receipts-sup-v24`.
 
+First-order problems (TPTP fof) get a checked front end. `fof/fof2cnf.py` puts each formula (the conjecture
+negated) in negation normal form, replaces every existential variable by a fresh function of the universal
+variables it depends on, and multiplies out to clauses, naming a subformula with a fresh predicate when a
+disjunction would grow past 48 clauses. It writes a certificate, and `fof/check_fof.py`, which shares only the
+TPTP reader, checks it: it builds the normal form itself, matches the certificate's formula node for node
+(each Skolem function fresh, used for one existential, its arguments distinct universal variables that cover
+everything the existential depends on), checks that every name is fresh and names exactly its subformula,
+and that every output clause follows from its source in three-valued evaluation. A model of the problem then
+extends to a model of the clauses, so a proof that check_gen.py accepts refutes the problem. `--sine TOL:DEPTH`
+leaves out formulas that SInE does not select, which keeps this sound. `bench/run_fof.sh` converts and proves
+within 10 s in all and runs both checkers on every proof; `native/sup_fof.schedule` has 18 slices from
+one-second runs of 52 strategies on 1,000 first-order training problems, 6 of them on the SInE clause set
+(slices marked `@alt`). All 4,802 development problems convert and check but one (SYN007+1.014, nested
+equivalences, gives up), in 0.06 s on average. Held out at 10 s, 800 problems in two samples: sup 613 (with
+the clause-form schedule v20, 594), E 599, Vampire 673. One slice had run 16 s past a 1 s limit on a big goal
+(E-style goal weights grew without bound); sup now checks the clock there and between inference pairs, and the
+clause-form held-out set is unchanged (355 of 429, the same problems).
+
+Sealed test10, drawn from the 5,102 unused first-order problems before anything ran on them and run once at
+10 s: sup 207, E 205, Vampire 238, all three 251; every sup proof checked end to end. sup proves 24 that E
+misses and 4 that Vampire misses; Vampire proves 35 that sup misses. Receipts in `reasoning/receipts-sup-v25`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
+rerun sup on first-order problems: `ROOT=TPTP bench/run_fof.sh LIST OUTDIR` (list `bench/test10.txt`; tests: `tests/fof_smoke.py`).
 rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test9.txt`, `bench/train2144.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
