@@ -54,6 +54,20 @@ fof(a7, axiom, ! [X] : (t(X) => s(X, X))).
 fof(a5, axiom, ! [X] : (s(X, X) => w(X))).
 fof(goal, conjecture, s(c, b)).
 """,
+    # equality resolution that makes two literals one: X != a | p(X) | p(a) becomes the unit p(a)
+    "merged_literals": """
+fof(a1, axiom, ! [X] : (X != a | p(X) | p(a))).
+fof(goal, conjecture, p(a)).
+""",
+    # chained X != f(Y, Y): substituting them all would double the term at every link; simplification stops
+    "chained_equalities": """
+fof(a1, axiom, ! [X0,X1,X2,X3,X4,X5,X6,X7,X8,X9,X10,X11,X12,X13,X14,X15,X16,X17,X18,X19] : (
+   X0 != f(X1,X1) | X1 != f(X2,X2) | X2 != f(X3,X3) | X3 != f(X4,X4) | X4 != f(X5,X5) | X5 != f(X6,X6)
+ | X6 != f(X7,X7) | X7 != f(X8,X8) | X8 != f(X9,X9) | X9 != f(X10,X10) | X10 != f(X11,X11) | X11 != f(X12,X12)
+ | X12 != f(X13,X13) | X13 != f(X14,X14) | X14 != f(X15,X15) | X15 != f(X16,X16) | X16 != f(X17,X17)
+ | X17 != f(X18,X18) | X18 != f(X19,X19) | q(X0))).
+fof(goal, conjecture, ? [X] : q(X)).
+""",
     # two conjectures: their conjunction is what gets negated
     "two_conjectures": """
 fof(a1, axiom, p & q).
@@ -150,6 +164,8 @@ def main():
     import fofparse
     f = fofparse._P(fofparse.tokens("p(_, _, _Anon1, _1)")).formula()
     report("anonymous_variables_fresh", len({v[1] for v in f[2]}) == 4, str(f[2]))
+    size = os.path.getsize(os.path.join(tmp, "chained_equalities.p.cnf.p"))
+    report("simplification_size_capped", size < 200_000, f"{size} bytes")
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
     sc = json.load(open(os.path.join(tmp, "simplify.p.cert.json")))

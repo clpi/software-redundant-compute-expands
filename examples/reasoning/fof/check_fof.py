@@ -14,6 +14,11 @@ Then every clause of OUT.p must follow propositionally from the formula or defin
 names as its source: making the clause's literals false must make that formula false in three-valued
 (Kleene) evaluation. Given a model of the problem, interpreting each Skolem function as a choice and each
 name as its subformula gives a model of every clause, so a refutation of OUT.p refutes the problem.
+A clause the converter simplified is checked in two parts: its clause before simplification must follow from
+its source as above, and replaying the recorded steps (equality resolution, dropping t != t, unit resolution
+and constant rewriting with certified ground units, each unit itself checked against its own source first)
+must give exactly the clause in OUT.p. Each step keeps a consequence of what it starts from and the units it
+uses, so every clause of OUT.p still holds in the model above.
 """
 import json
 import os
@@ -335,6 +340,12 @@ def replay(ls, steps, units):
             ls = [(sg, a_map(a, lambda q: t_rw(q, c, d))) for sg, a in ls]
         else:
             raise Bad("unknown simplification step " + str(st[0]))
+        seen, out = set(), []          # a clause is a set: literals that a step made equal are one literal
+        for sg, a in ls:
+            k = (sg, frz_atom(a))
+            if k not in seen:
+                seen.add(k); out.append((sg, a))
+        ls = out
     return ls
 
 

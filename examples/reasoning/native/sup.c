@@ -2323,12 +2323,16 @@ static void urr_given(int g) {
 }
 static const char *HARVEST; static int HLITS = 1, HWMAX = 12;
 int main(int argc, char **argv) {
-    {   /* deep terms recurse deeply: run with as much stack as the hard limit allows (raise the soft limit, then
-           start again once; the memory limit still bounds it) */
-        struct rlimit rl;
-        if (!getenv("SUP_STACK_SET") && !getrlimit(RLIMIT_STACK, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur != rl.rlim_max) {
-            rl.rlim_cur = rl.rlim_max;
-            if (!setrlimit(RLIMIT_STACK, &rl)) { setenv("SUP_STACK_SET", "1", 1); execv("/proc/self/exe", argv); }
+    {   /* deep terms recurse deeply: run with a 4 GiB stack, or the hard limit if that is lower (raise the soft
+           limit, then start again once). 4 GiB is what SYN986+1.006 needs; the limit stays finite */
+        struct rlimit rl; const rlim_t want = (rlim_t)4 << 30;
+        if (!getenv("SUP_STACK_SET") && !getrlimit(RLIMIT_STACK, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < want) {
+            rlim_t to = (rl.rlim_max == RLIM_INFINITY || rl.rlim_max > want) ? want : rl.rlim_max;
+            if (to > rl.rlim_cur) {
+                rl.rlim_cur = to;
+                if (setrlimit(RLIMIT_STACK, &rl)) fprintf(stderr, "%% note: could not raise the stack limit; very deep terms may crash sup\n");
+                else { setenv("SUP_STACK_SET", "1", 1); execv("/proc/self/exe", argv); fprintf(stderr, "%% note: could not restart with a larger stack; very deep terms may crash sup\n"); }
+            }
         }
     }
     if (argc < 2) { fprintf(stderr, "usage: sup PROBLEM.p [--root DIR] [--limit S] [--proof-json OUT] [--nosel] [--ratio N]\n"); return 2; }

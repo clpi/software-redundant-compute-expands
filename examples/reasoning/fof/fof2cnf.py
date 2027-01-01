@@ -338,12 +338,23 @@ def consts(lits):
     return acc
 
 
+SIMP_NODES = 20_000   # a simplified clause larger than this (term nodes) keeps its earlier form
+
+
+def tsize(t):
+    return 1 if t[0] == "var" else 1 + sum(tsize(x) for x in t[2])
+
+
+def lsize(lits):
+    return sum(sum(tsize(x) for x in ((a[1], a[2]) if a[0] == "eq" else a[2])) + 1 for _, a in lits)
+
+
 def eqres(lits, steps):
     """x != t with x a variable not in t: the clause holds with x := t and the literal dropped (equality
     resolution); t != t literals are dropped (they are false). Returns None for a tautology (t = t)."""
     while True:
         hit = None
-        for sg, a in lits:
+        for sg, a in sorted(lits, key=lambda l: (pf(l[1]), l[0])):   # a fixed order, so the output is the same every run
             if not sg and a[0] == "eq":
                 for x, t in ((a[1], a[2]), (a[2], a[1])):
                     if x[0] == "var" and x[1] not in tvars(t, {}):
@@ -354,7 +365,10 @@ def eqres(lits, steps):
         if not hit:
             break
         sg, a, x, t = hit
-        lits = frozenset((s2, asub(b, {x: t})) for s2, b in lits if (s2, b) != (sg, a))
+        nxt = frozenset((s2, asub(b, {x: t})) for s2, b in lits if (s2, b) != (sg, a))
+        if lsize(nxt) > SIMP_NODES:      # chained X != f(Y, Y) literals can grow a term exponentially: stop here
+            break
+        lits = nxt
         steps.append(["eqres", x, pt(t)])
     if any(not sg and a[0] == "eq" and a[1] == a[2] for sg, a in lits):
         lits = frozenset(l for l in lits if not (not l[0] and l[1][0] == "eq" and l[1][1] == l[1][2]))
@@ -398,7 +412,6 @@ def simplify(clauses):
             for m, nm, di in adj[n]:
                 if m not in seen:
                     seen.add(m); parent[m] = (n, nm, 1 - di); queue.append(m)   # rewrite m -> n
-    udir = {u[0]: u for u in units}
     kept = []
     for k, w in enumerate(work):
         if k in unit_ix:
