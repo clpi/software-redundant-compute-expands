@@ -115,6 +115,16 @@ def main():
     el = time.time() - t0
     report("prefix_weight_big_goal_stops_near_limit", el < 3.0, f"{el:.2f} s")
 
+    # goal-directed backward chaining (--sld) and lookahead selection (--sel 9..12) find checked proofs of a Horn
+    # problem whose goal needs a chain through a clause with many negative literals
+    p = os.path.join(tmp, "chain.p")
+    facts = "".join(f"cnf(f{i}, axiom, d(n{i})).\n" for i in range(40))
+    open(p, "w").write(facts + "cnf(r1, axiom, ~d(X) | ~d(Y) | ~e(X,Y) | s(X,Y)).\ncnf(r2, axiom, e(n3,n7)).\n"
+                       "cnf(g, negated_conjecture, ~s(n3,n7)).\n")
+    for opts in (["--sld"], ["--sld", "--sel", "3"], ["--sel", "9"], ["--sel", "10"], ["--sel", "11"], ["--sel", "12"]):
+        good, note = prove(p, opts)
+        report("chain_" + "_".join(o.strip("-") for o in opts), good, note)
+
     # two parts that subsume each other but are not variants must get two names (the checker wants a
     # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
     p = os.path.join(tmp, "names.p")

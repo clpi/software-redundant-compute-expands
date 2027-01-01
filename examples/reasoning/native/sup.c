@@ -335,6 +335,10 @@ static int select_complex(int c) {   /* E's SelectComplex: a negative x != y; el
     for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i)) continue; int d = lit_diff(AT(c, i)); if (d > bw) { bw = d; best = i; } }
     return best;
 }
+static int *PCNT, CPCNT;   /* per predicate: eligible positive literals of processed clauses (for lookahead selection) */
+static int *NCNT, CNCNT;   /* per predicate: eligible negative literals of processed clauses */
+static void ncnt_add(int f) { if (f >= CNCNT) { int n = CNCNT ? CNCNT : 64; while (n <= f) n *= 2; NCNT = xrealloc(NCNT, n * sizeof(int)); memset(NCNT + CNCNT, 0, (n - CNCNT) * sizeof(int)); CNCNT = n; } NCNT[f]++; }
+static void pcnt_add(int f) { if (f >= CPCNT) { int n = CPCNT ? CPCNT : 64; while (n <= f) n *= 2; PCNT = xrealloc(PCNT, n * sizeof(int)); memset(PCNT + CPCNT, 0, (n - CPCNT) * sizeof(int)); CPCNT = n; } PCNT[f]++; }
 static void set_elig(int c) {   /* maximal literals, then selection, before any substitution */
     clause *x = &C[c]; x->sel = -1; x->psel = 0;
     int nmax = 0, pos = 0, neg = 0;
@@ -356,6 +360,31 @@ static void set_elig(int c) {   /* maximal literals, then selection, before any 
             x->sel = best;
         }
         return;
+    }
+    if (SELON == 11 || SELON == 12) {   /* lookahead over the negative literals and the maximal positive ones: the literal with the fewest
+                            eligible partners among the processed clauses; if that is a maximal positive literal, nothing is
+                            selected (ordered inferences on the maximal literals), else that negative literal is. 11 counts the
+                            input clauses' literals, 12 those and the processed clauses' eligible ones */
+        int best = -1, bpos = 0; long bk = 0;
+        for (int i = 0; i < x->n; i++) {
+            if (ISLAB(c, i) || (SG(c, i) && !EL(c, i))) continue; int a = AT(c, i), f = T[a].f;
+            int *cnt = SG(c, i) ? NCNT : PCNT; int cc = SG(c, i) ? CNCNT : CPCNT;
+            long k = ((long)(f < cc ? cnt[f] : 0) << 24) - T[a].w;
+            if (best < 0 || k < bk) { bk = k; best = i; bpos = SG(c, i); }
+        }
+        x->sel = bpos ? -1 : best; return;
+    }
+    if (SELON == 9 || SELON == 10) {   /* lookahead: the negative literal whose predicate heads the fewest eligible positive
+                                          literals among the processed clauses (fewest inference partners), heaviest on
+                                          a tie; 10 only when the clause is not Horn with one maximal literal */
+        if (SELON == 10 && pos <= 1 && nmax == 1) return;
+        int best = -1; long bk = 0;
+        for (int i = 0; i < x->n; i++) {
+            if (SG(c, i) || ISLAB(c, i)) continue; int a = AT(c, i), f = T[a].f;
+            long k = ((long)(f < CPCNT ? PCNT[f] : 0) << 24) - T[a].w;
+            if (best < 0 || k < bk) { bk = k; best = i; }
+        }
+        x->sel = best; return;
     }
     int horn = pos <= 1;
     if (SELON == 4) { x->sel = select_complex(c); x->psel = PSEL && SCDIFF && x->sel >= 0; return; }                         /* E's SelectComplex */
@@ -1402,9 +1431,13 @@ static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
     }
 }
 static int IPI = -1, IPJ = -1;   /* --eexact: infer_pair only from literal IPI of x, only into literal IPJ of y */
+static int SLD;   /* --sld: goal-directed, incomplete: every inference has a premise that comes from the negated conjecture,
+                     and a clause that does not may resolve any of its positive literals into one that does (backward
+                     chaining from the goal, as in SLD resolution); a slice of a schedule, never the only strategy */
 static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, y in bank 1 */
+    int chain = SLD && !C[x].sos && C[y].sos;
     for (int i = 0; i < C[x].n && (REFUTED < 0 && !HALT); i++) {
-        if (!elig_from(x, i) || (IPI >= 0 && i != IPI)) continue;
+        if (!(elig_from(x, i) || (chain && SG(x, i) && !ISLAB(x, i) && !ISEQ(AT(x, i)))) || (IPI >= 0 && i != IPI)) continue;
         int a = AT(x, i);
         if (ISEQ(a)) {
             for (int dd = 0; dd < 2; dd++) {
@@ -2316,6 +2349,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--sos") && i + 1 < argc) SOSM = argv[++i][0];
         else if (!strcmp(argv[i], "--nwc") && i + 1 < argc) NWC = atof(argv[++i]);
         else if (!strcmp(argv[i], "--lrs")) LRS = 1;
+        else if (!strcmp(argv[i], "--sld")) SLD = 1;
         else if (!strcmp(argv[i], "--urr")) URR = 1;
         else if (!strcmp(argv[i], "--lib") && i + 1 < argc) LIBPATH = argv[++i];
         else if (!strcmp(argv[i], "--axioms-only")) AXONLY = 1;
@@ -2418,6 +2452,8 @@ int main(int argc, char **argv) {
         for (long i = 1; i < NINPUTS; i++) { int x = INPUTS[i]; double w = uw[i]; long j = i; while (j > 0 && uw[j - 1] > w) { INPUTS[j] = INPUTS[j - 1]; uw[j] = uw[j - 1]; j--; } INPUTS[j] = x; uw[j] = w; }
         free(uw);
     }
+    if (SELON >= 11)   /* lookahead 11 and 12 start from the input's literals: how many of each predicate and sign */
+        for (long i = 0; i < NINPUTS; i++) { int c = INPUTS[i]; for (int k = 0; k < C[c].n; k++) if (!ISLAB(c, k)) { if (SG(c, k)) pcnt_add(T[AT(c, k)].f); else ncnt_add(T[AT(c, k)].f); } }
     for (long i = 0; i < NINPUTS && REFUTED < 0 && !HALT; i++) {
         int c = INPUTS[i]; if (C[c].n == 0) { REFUTED = c; break; }
         int s = simplify(c); if (s < 0) continue; if (C[s].n == 0) { REFUTED = s; break; }
@@ -2483,6 +2519,11 @@ int main(int argc, char **argv) {
         if (all_labels(s)) { C[s].st = 6; add_pcl(s); continue; }
         if (try_split(s)) { C[s].st = 4; if (REFUTED >= 0) break; continue; }
         g = s; set_elig(g); C[g].st = 2; GIVEN++;
+        if (SELON >= 9 && SELON != 11) for (int i = 0; i < C[g].n; i++) {
+            if (ISLAB(g, i)) continue;
+            if (elig_from(g, i)) pcnt_add(T[AT(g, i)].f);
+            if (!SG(g, i) && elig_into(g, i)) ncnt_add(T[AT(g, i)].f);
+        }
         GROW(ACT, NACT, CACT); ACT[NACT++] = g; fsub_add(g);
         if (C[g].n == 1 && SG(g, 0) && ISEQ(AT(g, 0))) {
             int e = AT(g, 0), o = kbo(ARG(e, 0), ARG(e, 1));
@@ -2492,7 +2533,7 @@ int main(int argc, char **argv) {
         if (C[g].n == 1 && !ISLAB(g, 0)) add_unit(g);
         if (BACKON) backward(g);
         if (PRESAT == 1) continue;   /* interreduction: simplification only */
-        infer_self(g); flush();
+        if (!SLD || C[g].sos) { infer_self(g); flush(); }
         if (URR) { urr_given(g); flush(); }
         if (EEXACT) {   /* E: g's equations into every processed clause (g's literals from the last), then every
                            processed clause into g (again from g's last literal) */
@@ -2503,6 +2544,7 @@ int main(int argc, char **argv) {
         } else
         for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) {
             int a = ACT[i]; if ((++PAIRSTEP & 255) == 0) halt_check(); if (C[a].st != 2) continue;
+            if (SLD && !C[g].sos && !C[a].sos) continue;
             infer_pair(g, a); flush();
             if (a != g) { infer_pair(a, g); flush(); }
         }
