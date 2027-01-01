@@ -438,16 +438,27 @@ def main():
     easy = os.path.join(tmp, "alt_easy.p")
     open(easy, "w").write("cnf(c1, axiom, q(a)).\ncnf(c2, negated_conjecture, ~ q(a)).\n")
     sched = os.path.join(tmp, "alt.schedule")
-    open(sched, "w").write("0.5\t@alt:x --sel 3\n0.5\t--sel 3\n")
+    open(sched, "w").write("0.5\t@alt:x --sel 3 --ratio 1\n0.5\t--sel 3\n")
     sup_sched = os.path.join(REASON, "native", "supsched")
+    calls = os.path.join(tmp, "alt.calls")
+    rec = os.path.join(tmp, "sup_rec")             # records every run of sup, then runs it
+    open(rec, "w").write(f'#!/bin/sh\necho "$@" >> {calls}\nexec {exe} "$@"\n')
+    os.chmod(rec, 0o755)
     def sched_run(extra_env):
-        env = dict(os.environ, SUP_BIN=exe, SUP_SCHED=sched, **extra_env)
-        return subprocess.run([sup_sched, hard, "--root", tmp, "--limit", "4"], capture_output=True, text=True,
-                              timeout=60, env=env).stdout
-    out = sched_run({"SUP_ALT_x": easy})
-    report("named_alt_slice_runs", "Unsatisfiable" in out and "% strategy @alt:x" in out, out.strip().splitlines()[-1][:60])
-    out = sched_run({})
-    report("named_alt_slice_skipped_without_file", "Unsatisfiable" not in out, out.strip().splitlines()[0][:60])
+        if os.path.exists(calls):
+            os.remove(calls)
+        env = dict(os.environ, SUP_BIN=rec, SUP_SCHED=sched, **extra_env)
+        out = subprocess.run([sup_sched, hard, "--root", tmp, "--limit", "4"], capture_output=True, text=True,
+                             timeout=60, env=env).stdout
+        return out, open(calls).read().splitlines() if os.path.exists(calls) else []
+    def last(out):
+        return (out.strip().splitlines() or [""])[-1][:60]
+    out, runs = sched_run({"SUP_ALT_x": easy})
+    report("named_alt_slice_runs", "Unsatisfiable" in out and "% strategy @alt:x" in out
+           and runs[:1] and runs[0].startswith(easy) and "@alt" not in runs[0], last(out))
+    out, runs = sched_run({})
+    report("named_alt_slice_skipped_without_file", "Unsatisfiable" not in out and len(runs) == 1
+           and runs[0].startswith(hard) and "--ratio 1" not in runs[0], f"{len(runs)} run(s): {last(out)}")
 
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
