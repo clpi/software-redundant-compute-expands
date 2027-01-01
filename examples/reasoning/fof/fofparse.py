@@ -62,7 +62,7 @@ class _P:
         w = self.eat()
         if w == "_":                      # each anonymous variable is its own variable
             self.anon = getattr(self, "anon", 0) + 1
-            return ("var", f"_Anon{self.anon}")
+            return ("var", f"_#{self.anon}")   # '#' can't appear in a TPTP variable, so this never meets a written one
         if w[0].isupper() or w[0] == "_":
             return ("var", w)
         args = []
@@ -144,9 +144,9 @@ def read(path, root, select=None, _state=None):
     real = os.path.realpath(path)
     if real in chain:
         raise SyntaxError("include cycle: " + path)
-    if len(chain) >= MAX_DEPTH:
+    if len(chain) > MAX_DEPTH:            # chain holds the problem and the includes above this file
         raise SyntaxError("includes nest deeper than %d" % MAX_DEPTH)
-    count[0] += 1
+    count[0] += _state is not None        # the problem itself is not an included file
     if count[0] > MAX_FILES:
         raise SyntaxError("more than %d included files" % MAX_FILES)
     chain = chain + (real,)

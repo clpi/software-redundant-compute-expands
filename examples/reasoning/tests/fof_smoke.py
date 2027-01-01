@@ -117,19 +117,25 @@ def main():
         t0 = time.time()
         r = run(os.path.join(FOF, "fof2cnf.py"), path, "--root", tmp, path + ".cnf.p", path + ".json", timeout=60)
         el = time.time() - t0
-        report(nm, r.returncode != 0 and el < 10, f"{el:.2f} s {r.stderr.strip().splitlines()[-1][-60:] if r.stderr.strip() else ''}")
+        why = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ""
+        want = "include cycle" if nm == "include_cycle_refused" else "included files"
+        report(nm, r.returncode != 0 and el < 10 and want in why, f"{el:.2f} s {why[-60:]}")
     # the reader refuses a formula it would have to cut short, and an include outside the root
-    for nm, text in (("cut_short_formula_refused", "fof(a, axiom, p & q | r).\nfof(g, conjecture, r).\n"),
-                     ("include_outside_root_refused", "include('../etc/x.ax').\nfof(g, conjecture, r).\n")):
-        path = os.path.join(tmp, nm + ".p")
+    inner = os.path.join(tmp, "root")
+    os.makedirs(inner, exist_ok=True)
+    open(os.path.join(tmp, "outside.ax"), "w").write("fof(x, axiom, r).\n")   # exists, but outside the root
+    for nm, text, want in (("cut_short_formula_refused", "fof(a, axiom, p & q | r).\nfof(g, conjecture, r).\n", "does not end"),
+                           ("include_outside_root_refused", "include('../outside.ax').\nfof(g, conjecture, r).\n", "outside the root")):
+        path = os.path.join(inner, nm + ".p")
         open(path, "w").write(text)
-        r = run(os.path.join(FOF, "fof2cnf.py"), path, "--root", tmp, path + ".cnf.p", path + ".json")
-        report(nm, r.returncode != 0, r.stderr.strip().splitlines()[-1][-70:] if r.stderr.strip() else "")
+        r = run(os.path.join(FOF, "fof2cnf.py"), path, "--root", inner, path + ".cnf.p", path + ".json")
+        why = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ""
+        report(nm, r.returncode != 0 and want in why, why[-70:])
     # two anonymous variables are two variables
     sys.path.insert(0, FOF)
     import fofparse
-    f = fofparse._P(fofparse.tokens("p(_, _)")).formula()
-    report("anonymous_variables_fresh", f[2][0] != f[2][1], str(f[2]))
+    f = fofparse._P(fofparse.tokens("p(_, _, _Anon1, _1)")).formula()
+    report("anonymous_variables_fresh", len({v[1] for v in f[2]}) == 4, str(f[2]))
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
 
