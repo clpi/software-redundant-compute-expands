@@ -28,6 +28,8 @@ def read_aag_text(text):
     g = AIG()
     lit = {0: F, 1: T}
     for i in range(I):
+        if i not in names:  # inputs are bound by name in the proof, so an unnamed one is a writer bug
+            raise SystemExit(f"input {i} has no name in the circuit's symbol table")
         v = int(rows[1 + i]); x = g.input(names[i])
         lit[v], lit[v + 1] = x, x ^ 1
     outs = [int(rows[1 + I + j]) for j in range(O)]
