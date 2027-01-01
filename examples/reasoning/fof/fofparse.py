@@ -132,8 +132,24 @@ def _tfree(t):
     return set().union(*[_tfree(a) for a in t[2]]) if t[2] else set()
 
 
-def read(path, root, select=None, _seen=None):
-    txt = open(path).read(); toks = tokens(txt); p = _P(toks); out = []
+MAX_DEPTH, MAX_FILES = 64, 2000   # include chains deeper than this, or more files read in all, are refused
+
+
+def read(path, root, select=None, _state=None):
+    """_state: (active include chain of real paths, [files read so far]); a cycle or a runaway chain raises"""
+    chain, count = _state if _state else ((), [0])
+    real = os.path.realpath(path)
+    if real in chain:
+        raise SyntaxError("include cycle: " + path)
+    if len(chain) >= MAX_DEPTH:
+        raise SyntaxError("includes nest deeper than %d" % MAX_DEPTH)
+    count[0] += 1
+    if count[0] > MAX_FILES:
+        raise SyntaxError("more than %d included files" % MAX_FILES)
+    chain = chain + (real,)
+    with open(path) as fh:
+        txt = fh.read()
+    toks = tokens(txt); p = _P(toks); out = []
     while p.peek() is not None:
         kw = p.eat()
         if kw == "include":
@@ -146,7 +162,7 @@ def read(path, root, select=None, _seen=None):
                         sel.add(w)
                 p.eat("]")
             p.eat(")"); p.eat(".")
-            got = read(os.path.join(root, fn.strip("'")), root)
+            got = read(os.path.join(root, fn.strip("'")), root, None, (chain, count))
             out += got if sel is None else [e for e in got if e[0] in sel]   # a selection covers nested includes too
             continue
         if kw not in ("fof", "cnf"):

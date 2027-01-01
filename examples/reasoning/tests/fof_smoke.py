@@ -104,6 +104,20 @@ def main():
     r = run(os.path.join(FOF, "fof2cnf.py"), inc, "--root", tmp, inc + ".cnf.p", inc + ".json")
     got = [s["name"] for s in json.load(open(inc + ".json"))["sources"]]
     report("selection_covers_nested_includes", r.returncode == 0 and "b1" not in got and "b2" in got, str(got))
+    # includes that loop, or double at every level, are refused at once instead of exhausting memory
+    import time
+    loop = os.path.join(tmp, "loop.p")
+    open(loop, "w").write("include('loop.p').\nfof(g, conjecture, q).\n")
+    for i in range(30):
+        open(os.path.join(tmp, f"d{i}.ax"), "w").write(f"include('d{i + 1}.ax').\ninclude('d{i + 1}.ax').\n")
+    open(os.path.join(tmp, "d30.ax"), "w").write("fof(x, axiom, q).\n")
+    dag = os.path.join(tmp, "dag.p")
+    open(dag, "w").write("include('d0.ax').\nfof(g, conjecture, q).\n")
+    for nm, path in (("include_cycle_refused", loop), ("include_blowup_refused", dag)):
+        t0 = time.time()
+        r = run(os.path.join(FOF, "fof2cnf.py"), path, "--root", tmp, path + ".cnf.p", path + ".json", timeout=60)
+        el = time.time() - t0
+        report(nm, r.returncode != 0 and el < 10, f"{el:.2f} s {r.stderr.strip().splitlines()[-1][-60:] if r.stderr.strip() else ''}")
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
 
