@@ -361,6 +361,17 @@ def tsize(t):
     return 1 if t[0] == "var" else 1 + sum(tsize(x) for x in t[2])
 
 
+def tsize_sub(t, x, n):
+    """the size of t with the variable x replaced by a term of n nodes (without building it)"""
+    if t[0] == "var":
+        return n if t[1] == x else 1
+    return 1 + sum(tsize_sub(a, x, n) for a in t[2])
+
+
+def lsize_sub(lits, x, n):
+    return sum(sum(tsize_sub(y, x, n) for y in ((a[1], a[2]) if a[0] == "eq" else a[2])) + 1 for _, a in lits)
+
+
 def lsize(lits):
     return sum(sum(tsize(x) for x in ((a[1], a[2]) if a[0] == "eq" else a[2])) + 1 for _, a in lits)
 
@@ -381,9 +392,10 @@ def eqres(lits, steps):
         if not hit:
             break
         sg, a, x, t = hit
-        nxt = frozenset((s2, asub(b, {x: t})) for s2, b in lits if (s2, b) != (sg, a))
-        if lsize(nxt) > SIMP_NODES:      # chained X != f(Y, Y) literals can grow a term exponentially: stop here
-            break
+        rest = [(s2, b) for s2, b in lits if (s2, b) != (sg, a)]
+        if sum(lsize_sub([l], x, tsize(t)) for l in rest) > SIMP_NODES:   # size after x := t, counted first:
+            break                        # chained X != f(Y, Y) literals can grow a term exponentially, stop here
+        nxt = frozenset((s2, asub(b, {x: t})) for s2, b in rest)
         lits = nxt
         steps.append(["eqres", x, pt(t)])
     if any(not sg and a[0] == "eq" and a[1] == a[2] for sg, a in lits):

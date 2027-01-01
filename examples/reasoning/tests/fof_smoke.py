@@ -176,7 +176,10 @@ def main():
     big = anchor + "".join(f"fof(w{j}, axiom, p{j}(c0,{','.join(f'k{j}_{m}' for m in range(99))})).\n" for j in range(50))
     defs = "".join(f"fof(d{i}, axiom, ! [X] : (r{i}(X) <=> r{i + 1}(X))).\n" for i in range(n))
     for nm, text in (("long_equality_chain", chain + big + "fof(g, conjecture, q(c0) => q(c%d)).\n" % n),
-                     ("long_definition_chain", defs + "fof(g, conjecture, s(a) => s(a)).\n")):
+                     ("long_definition_chain", defs + "fof(g, conjecture, s(a) => s(a)).\n"),
+                     # one substitution whose result would be huge: X occurs 2,000 times, t has 2,000 nodes
+                     ("one_large_substitution", "fof(a1, axiom, ! [X] : (X != " + "f(" * 1999 + "a" + ")" * 1999
+                      + " | q(" + ",".join(["X"] * 2000) + "))).\nfof(g, conjecture, q(b) => q(b)).\n")):
         t0 = time.time()
         p, out, cert = convert(nm, text)
         dt = time.time() - t0
