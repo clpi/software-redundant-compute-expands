@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""fof/fof2cnf.py and fof/check_fof.py: first-order problems to clauses, checked end to end.
+
+Small first-order problems are converted, the conversion is checked, sup proves the clause set and
+check_gen.py checks the proof. Then the checker must reject conversions broken on purpose: a clause that
+does not follow, a Skolem function missing an argument or used for two existentials, a name that is not
+fresh, a conjecture left unnegated, and two conjectures negated one by one instead of together.
+
+usage: fof_smoke.py      one line per case and "N passed" at the end; exit 1 on any failure
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REASON = os.path.dirname(HERE)
+FOF = os.path.join(REASON, "fof")
+
+PROBLEMS = {
+    # needs a Skolem function of one argument: everyone has a parent, parents are older, ...
+    "skolem": """
+fof(a1, axiom, ! [X] : ? [Y] : parent(Y, X)).
+fof(a2, axiom, ! [X, Y] : (parent(X, Y) => older(X, Y))).
+fof(goal, conjecture, ! [X] : ? [Y] : older(Y, X)).
+""",
+    # equivalences both ways, an exclusive or, and equality
+    "iff_xor_eq": """
+fof(a1, axiom, ! [X] : (p(X) <=> (q(X) | r(X)))).
+fof(a2, axiom, ! [X] : (q(X) <~> s(X))).
+fof(a3, axiom, ~ s(a) & ~ r(a)).
+fof(a4, axiom, b = a).
+fof(goal, conjecture, p(b)).
+""",
+    # a disjunction of conjunctions large enough that subformulas get names
+    "names": """
+fof(a1, axiom, ! [X] : ((p1(X) & p2(X) & p3(X) & p4(X)) | (q1(X) & q2(X) & q3(X) & q4(X))
+                       | (r1(X) & r2(X) & r3(X) & r4(X)) | (s1(X) & s2(X) & s3(X) & s4(X)))).
+fof(a2, axiom, ! [X] : (~ p1(X) & ~ q2(X) & ~ r3(X))).
+fof(goal, conjecture, ? [X] : s4(X)).
+""",
+    # two conjectures: their conjunction is what gets negated
+    "two_conjectures": """
+fof(a1, axiom, p & q).
+fof(g1, conjecture, p).
+fof(g2, conjecture, q).
+""",
+}
+
+
+def run(*args, timeout=120):
+    return subprocess.run([sys.executable, *args], capture_output=True, text=True, timeout=timeout)
+
+
+def main():
+    tmp = tempfile.mkdtemp()
+    exe = os.path.join(tmp, "sup")
+    subprocess.run(["gcc", "-O2", "-o", exe, os.path.join(REASON, "native", "sup.c"), "-lm"], check=True)
+    ok = fail = 0
+
+    def report(name, good, note=""):
+        nonlocal ok, fail
+        ok += good
+        fail += not good
+        print(f"{'ok  ' if good else 'FAIL'} {name} {note}")
+
+    def convert(name, text):
+        p = os.path.join(tmp, name + ".p")
+        open(p, "w").write(text)
+        out, cert = p + ".cnf.p", p + ".cert.json"
+        r = run(os.path.join(FOF, "fof2cnf.py"), p, "--root", tmp, out, cert)
+        assert r.returncode == 0, r.stderr
+        return p, out, cert
+
+    def checks(p, out, cert):
+        r = run(os.path.join(FOF, "check_fof.py"), p, out, cert, "--root", tmp)
+        return r.returncode == 0, r.stdout.strip()
+
+    for name, text in PROBLEMS.items():
+        p, out, cert = convert(name, text)
+        good, note = checks(p, out, cert)
+        report(name + "_conversion", good, note)
+        pf = out + ".json"
+        res = subprocess.run([exe, out, "--root", tmp, "--limit", "20", "--proof-json", pf],
+                             capture_output=True, text=True, timeout=60).stdout
+        if "Unsatisfiable" not in res:
+            report(name + "_proof", False, res.strip()[:80])
+            continue
+        c = run(os.path.join(REASON, "check_gen.py"), out, pf, "--root", tmp)
+        report(name + "_proof", c.returncode == 0 and "CHECKED" in c.stdout, c.stdout.strip()[-60:])
+    # axiom selection: the irrelevant axiom is left out and the smaller clause set still checks
+    sel = os.path.join(tmp, "select.p")
+    open(sel, "w").write(PROBLEMS["skolem"] + "fof(noise, axiom, ! [X] : (q(X) => r(X))).\n")
+    r = run(os.path.join(FOF, "fof2cnf.py"), sel, "--root", tmp, "--sine", "1.2:1000", sel + ".cnf.p", sel + ".json")
+    kept = {s["name"] for s in json.load(open(sel + ".json"))["sources"]}
+    good, note = checks(sel, sel + ".cnf.p", sel + ".json")
+    report("sine_selection", r.returncode == 0 and "noise" not in kept and "a1" in kept and good, note)
+    # a selective include covers the formulas of files that file includes: only b2 may come in here
+    open(os.path.join(tmp, "inner.ax"), "w").write("fof(b1, axiom, ~ p).\nfof(b2, axiom, q).\n")
+    open(os.path.join(tmp, "outer.ax"), "w").write("include('inner.ax').\n")
+    inc = os.path.join(tmp, "inc.p")
+    open(inc, "w").write("include('outer.ax', [b2]).\nfof(g, conjecture, q).\n")
+    r = run(os.path.join(FOF, "fof2cnf.py"), inc, "--root", tmp, inc + ".cnf.p", inc + ".json")
+    got = [s["name"] for s in json.load(open(inc + ".json"))["sources"]]
+    report("selection_covers_nested_includes", r.returncode == 0 and "b1" not in got and "b2" in got, str(got))
+    names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
+    report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
+
+    # ---- broken conversions that the checker must reject ----
+    def broken(name, base, edit):
+        p, out, cert = convert("bad_" + name, PROBLEMS[base])
+        c = json.load(open(cert))
+        txt = open(out).read()
+        txt, c = edit(txt, c)
+        open(out, "w").write(txt)
+        json.dump(c, open(cert, "w"))
+        good, note = checks(p, out, cert)
+        report("rejects_" + name, not good, note[:70])
+
+    def extra_clause(txt, c):   # a clause that does not follow from its source
+        c["clauses"].append(["bad", "src", 0])
+        return txt + "cnf(bad,axiom,( older(X, Y) )).\n", c
+
+    def drop_argument(txt, c):  # the Skolem function of a1 loses its argument
+        for s in c["sources"]:
+            if s["name"] == "a1":
+                import re
+                s["formula"] = re.sub(r"sK(\d+)\(X\d+\)", r"sK\1", s["formula"])
+        return txt, c
+
+    def reuse_skolem(txt, c):   # the goal's existential reuses a1's Skolem function
+        import re
+        a1 = next(s for s in c["sources"] if s["name"] == "a1")
+        f = re.search(r"sK\d+", a1["formula"]).group(0)
+        for s in c["sources"]:
+            if s["name"] == "goal":
+                s["formula"] = re.sub(r"sK\d+", f, s["formula"])
+        return txt, c
+
+    def stale_name(txt, c):     # a definition named like a symbol of the problem
+        old = c["defs"][0]["pred"]
+        new = "p1"
+        c["defs"][0]["pred"] = new
+        for s in c["sources"]:
+            s["formula"] = s["formula"].replace(old + "(", new + "(")
+        for d in c["defs"]:
+            d["formula"] = d["formula"].replace(old + "(", new + "(")
+        return txt.replace(old + "(", new + "("), c
+
+    def unnegated(txt, c):      # the conjecture asserted instead of denied
+        for s in c["sources"]:
+            if s["negated"]:
+                s["formula"] = "! [X1] : older(sK9(X1), X1)"
+        return txt, c
+
+    def one_by_one(txt, c):     # g1 and g2 negated separately: ~p & ~q instead of ~(p & q)
+        for s in c["sources"]:
+            if s["negated"]:
+                s["formula"] = "(~ p & ~ q)"
+        return txt + "cnf(bad,negated_conjecture,( ~ p )).\n", \
+            dict(c, clauses=c["clauses"] + [["bad", "src", len(c["sources"]) - 1]])
+
+    broken("extra_clause", "skolem", extra_clause)
+    broken("missing_skolem_argument", "skolem", drop_argument)
+    broken("reused_skolem_function", "skolem", reuse_skolem)
+    broken("name_not_fresh", "names", stale_name)
+    broken("unnegated_conjecture", "skolem", unnegated)
+    broken("conjectures_negated_one_by_one", "two_conjectures", one_by_one)
+
+    print(f"{ok} passed" + (f", {fail} failed" if fail else ""))
+    sys.exit(1 if fail else 0)
+
+
+if __name__ == "__main__":
+    main()

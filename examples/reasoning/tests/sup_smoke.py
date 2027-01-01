@@ -102,6 +102,19 @@ def main():
     el = time.time() - t0
     report("sat_stops_near_limit", el < 4.0, f"{el:.2f} s " + (out.strip().splitlines()[0] if out.strip() else ""))
 
+    # a goal of 3000 literals under E's ConjectureTermPrefixWeight: building the goal's generalizations used to
+    # take 8.5 s past a 1 s limit (a first-order problem's goal hit this); now capped and timed
+    p = os.path.join(tmp, "biggoal.p")
+    open(p, "w").write("cnf(a, axiom, q(X) | r(X)).\n" + "".join(
+        f"cnf(g{i}, negated_conjecture, ~ p{i % 50}(f(f(a{i % 7},b),g(c,f(a,X))))).\n" for i in range(3000)))
+    heur = ("(1.ConjectureTermPrefixWeight(ConstPrio,1,3,0.1,5,0,0.1,1,4),1.ConjectureTermPrefixWeight(DeferSOS,1,3,0.5,100,0,0.2,0.2,4),"
+            "1.Refinedweight(ConstPrio,4,300,4,4,0.7))")
+    t0 = time.time()
+    out = subprocess.run([exe, p, "--root", tmp, "--limit", "1", "--heur", heur, "--eexact", "--simul", "--uord", "--ecanon",
+                          "--nosplit", "--initfirst", "--sos", "n", "--csr"], capture_output=True, text=True, timeout=60).stdout
+    el = time.time() - t0
+    report("prefix_weight_big_goal_stops_near_limit", el < 3.0, f"{el:.2f} s")
+
     # two parts that subsume each other but are not variants must get two names (the checker wants a
     # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
     p = os.path.join(tmp, "names.p")
