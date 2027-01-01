@@ -432,6 +432,23 @@ def main():
     open(q, "w").write(PROBLEMS["boolean_group"])
     good, note = prove(q, ["--symw", w])
     report("term_order_from_file_checks", good, note)
+    # schedule slices marked @alt:NAME run on the clause file SUP_ALT_NAME names, and are skipped without it
+    hard = os.path.join(tmp, "alt_primary.p")      # no proof here: q is not derivable
+    open(hard, "w").write("cnf(c1, axiom, p(a)).\ncnf(c2, negated_conjecture, ~ q(a)).\n")
+    easy = os.path.join(tmp, "alt_easy.p")
+    open(easy, "w").write("cnf(c1, axiom, q(a)).\ncnf(c2, negated_conjecture, ~ q(a)).\n")
+    sched = os.path.join(tmp, "alt.schedule")
+    open(sched, "w").write("0.5\t@alt:x --sel 3\n0.5\t--sel 3\n")
+    sup_sched = os.path.join(REASON, "native", "supsched")
+    def sched_run(extra_env):
+        env = dict(os.environ, SUP_BIN=exe, SUP_SCHED=sched, **extra_env)
+        return subprocess.run([sup_sched, hard, "--root", tmp, "--limit", "4"], capture_output=True, text=True,
+                              timeout=60, env=env).stdout
+    out = sched_run({"SUP_ALT_x": easy})
+    report("named_alt_slice_runs", "Unsatisfiable" in out and "% strategy @alt:x" in out, out.strip().splitlines()[-1][:60])
+    out = sched_run({})
+    report("named_alt_slice_skipped_without_file", "Unsatisfiable" not in out, out.strip().splitlines()[0][:60])
+
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
 

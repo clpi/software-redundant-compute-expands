@@ -1,6 +1,6 @@
 """First-order problem (TPTP fof) to clause form, with a certificate that check_fof.py checks.
 
-usage: python3 fof2cnf.py PROBLEM.p --root TPTP_DIR OUT.p CERT.json [--sine TOL:DEPTH] [--no-simp]
+usage: python3 fof2cnf.py PROBLEM.p --root TPTP_DIR OUT.p CERT.json [--sine TOL:DEPTH[:GEN]] [--no-simp]
 
 Steps, per input formula (the conjecture is negated first):
   1. negation normal form, by the fixed rules in nnf() below (check_fof.py has its own copy of them);
@@ -268,10 +268,11 @@ def plit(l):
     return ("" if s else "~ ") + pf(a)
 
 
-def sine(items, tol, depth):
+def sine(items, tol, depth, gen=0):
     """SInE axiom selection (Hoder and Voronkov 2011): a symbol triggers a formula when it is at most tol times
-    as common as the formula's rarest symbol; start from the conjecture's symbols and follow triggers depth
-    times. Leaving formulas out never makes an unsatisfiable problem satisfiable, so the clauses stay sound."""
+    as common as the formula's rarest symbol, or (Vampire's generality threshold) occurs in fewer than gen
+    formulas; start from the conjecture's symbols and follow triggers depth times. Leaving formulas out never
+    makes an unsatisfiable problem satisfiable, so the clauses stay sound."""
     syms = [symbols(f, set()) for _, _, f, _ in items]
     occ = {}
     for ss in syms:
@@ -283,7 +284,7 @@ def sine(items, tol, depth):
             continue
         lo = min(occ[x] for x in ss)
         for x in ss:
-            if occ[x] <= tol * lo:
+            if occ[x] <= tol * lo or occ[x] < gen:
                 trig.setdefault(x, []).append(i)
     keep = {i for i, it in enumerate(items) if it[1] in ("conjecture", "negated_conjecture", "hypothesis")}
     if not keep:
@@ -687,9 +688,10 @@ def main(argv):
     path = argv[0]
     root = argv[argv.index("--root") + 1] if "--root" in argv else os.path.dirname(path)
     sine_opt = None
-    if "--sine" in argv:   # --sine TOL:DEPTH
-        t, _, d = argv[argv.index("--sine") + 1].partition(":")
-        sine_opt = (float(t), int(d or 1000))
+    if "--sine" in argv:   # --sine TOL:DEPTH[:GEN]
+        parts = argv[argv.index("--sine") + 1].split(":")
+        sine_opt = (float(parts[0]), int(parts[1]) if len(parts) > 1 and parts[1] else 1000,
+                    int(parts[2]) if len(parts) > 2 else 0)
     rest = [a for i, a in enumerate(argv[1:], 1) if a not in ("--root", "--sine", "--no-simp") and argv[i - 1] not in ("--root", "--sine")]
     out_p, cert_p = rest[0], rest[1]
     import threading
