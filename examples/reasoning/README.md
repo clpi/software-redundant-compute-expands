@@ -446,6 +446,7 @@ Simulator, data, scripts and logs in `reasoning/receipts-sup-v23`.
 | `bench/test9.txt`, 300 (seed 20261219), schedule v20 | 252 | 247 | 271 | 277 | 2 (SET098-6, SET104-6) |
 | `bench/test10.txt`, 300 first-order (seed 20261220), checked front end, `sup_fof.schedule` | 207 | 205 | 238 | 251 | 1 (SEU192+2) |
 | `bench/test11.txt`, 400 first-order (seed 20270101), checked simplification, retrained `sup_fof.schedule` | 309 | 287 | 335 | 347 | 2 (LAT339+1, NUM596+1) |
+| `bench/test12.txt`, 400 first-order (seed 20270102), two more axiom-selection slices | 327 | 296 | 343 | 352 | 7 (GRP654+3, KLE016+3, KLE045+1, NUM478+1, SEU179+2, SEU193+2, SEU199+2) |
 
 Every one of the 252 proofs checked. test9 is drawn from the same pool as the training problems, so
 unlike test3 to test8 it includes GRP, SET, SYN and SWC (244 of its 300); it is not comparable with the
@@ -515,8 +516,21 @@ end to end. sup proves 43 that E misses and 4 that Vampire misses; Vampire prove
 share of the set, the gap to Vampire went from 10.3 points on test10 to 6.5 on test11 (different sets; the
 same-problem comparison is the 296 to 312 above). Receipts in `reasoning/receipts-sup-v26`.
 
+Round 3 went after the problems only Vampire proves. On the 400 held-out development problems Vampire proved 27
+that sup missed, and its own winning strategy on 19 of them used SInE axiom selection, mostly shallow (depth 1 to
+30, tolerance 2, generality threshold 4 to 16), where sup had one deep setting. The converter's SInE now takes
+`TOL:DEPTH:GEN` (GEN is Vampire's generality threshold), `supsched` runs a slice marked `@alt:NAME` on the clause
+file `SUP_ALT_NAME` names, and `bench/run_fof.sh` makes those files from `FOF_SINES`. The schedule keeps every
+slice it had and adds two learned ones (tolerance 2 at depth 2; tolerance 2 at depth 30 with threshold 10). On one
+machine at 10 s the held-out 400 go from 312 to 316, none lost. Sealed test12: 400 of the 1,415 development
+problems no prover had run on, drawn before this round's work started and run once at 10 s: sup 327, E 296,
+Vampire 343, all three 352, every sup proof checked. Vampire proves 23 that sup misses; sup proves 7 that neither
+E nor Vampire proves. The gap to Vampire is 4.0 points of the set (6.5 on test11; different sets). Round 3 also
+capped the converter's simplification work and the prover's term depth (1,000), so a crafted input can no longer
+make either run away. Receipts in `reasoning/receipts-sup-v27`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup on first-order problems: `ROOT=TPTP bench/run_fof.sh LIST OUTDIR` (lists `bench/test10.txt`, `bench/test11.txt`; tests: `tests/fof_smoke.py`).
+rerun sup on first-order problems: `ROOT=TPTP bench/run_fof.sh LIST OUTDIR` (lists `bench/test10.txt`, `bench/test11.txt`, `bench/test12.txt`; tests: `tests/fof_smoke.py`).
 rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test9.txt`, `bench/train2144.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
