@@ -259,7 +259,43 @@ def plit(l):
     return ("" if s else "~ ") + pf(a)
 
 
-def convert(path, root):
+def sine(items, tol, depth):
+    """SInE axiom selection (Hoder and Voronkov 2011): a symbol triggers a formula when it is at most tol times
+    as common as the formula's rarest symbol; start from the conjecture's symbols and follow triggers depth
+    times. Leaving formulas out never makes an unsatisfiable problem satisfiable, so the clauses stay sound."""
+    syms = [symbols(f, set()) for _, _, f, _ in items]
+    occ = {}
+    for ss in syms:
+        for x in ss:
+            occ[x] = occ.get(x, 0) + 1
+    trig = {}
+    for i, ss in enumerate(syms):
+        if not ss:
+            continue
+        lo = min(occ[x] for x in ss)
+        for x in ss:
+            if occ[x] <= tol * lo:
+                trig.setdefault(x, []).append(i)
+    keep = {i for i, it in enumerate(items) if it[1] in ("conjecture", "negated_conjecture", "hypothesis")}
+    if not keep:
+        return set(range(len(items)))
+    keep |= {i for i, ss in enumerate(syms) if not ss}
+    frontier = set().union(*[syms[i] for i in keep])
+    seen = set(frontier)
+    for _ in range(depth):
+        new = set()
+        for x in frontier:
+            for i in trig.get(x, ()):
+                if i not in keep:
+                    keep.add(i); new |= syms[i]
+        frontier = new - seen
+        seen |= new
+        if not frontier:
+            break
+    return keep
+
+
+def convert(path, root, sine_opt=None):
     entries = fofparse.read(path, root)
     sig = set()
     for _, _, f in entries:
@@ -272,6 +308,9 @@ def convert(path, root):
     if conj:   # several conjectures: their conjunction is what is negated
         items.append(("+".join(n for n, r, _ in entries if r == "conjecture"), "conjecture",
                       conj[0] if len(conj) == 1 else ("and", conj), -1))
+    if sine_opt:
+        kept = sine(items, *sine_opt)
+        items = [it for i, it in enumerate(items) if i in kept]
     for name, role, f, idx in items:
         neg = role == "conjecture"
         g = ("not", f) if neg else f
@@ -307,13 +346,17 @@ def convert(path, root):
 def main(argv):
     path = argv[0]
     root = argv[argv.index("--root") + 1] if "--root" in argv else os.path.dirname(path)
-    rest = [a for i, a in enumerate(argv[1:], 1) if a != "--root" and argv[i - 1] != "--root"]
+    sine_opt = None
+    if "--sine" in argv:   # --sine TOL:DEPTH
+        t, _, d = argv[argv.index("--sine") + 1].partition(":")
+        sine_opt = (float(t), int(d or 1000))
+    rest = [a for i, a in enumerate(argv[1:], 1) if a not in ("--root", "--sine") and argv[i - 1] not in ("--root", "--sine")]
     out_p, cert_p = rest[0], rest[1]
     import threading
     sys.setrecursionlimit(200000)
     threading.stack_size(1 << 29)
     res = []
-    th = threading.Thread(target=lambda: res.append(convert(path, root)))
+    th = threading.Thread(target=lambda: res.append(convert(path, root, sine_opt)))
     th.start(); th.join()
     if not res:
         sys.exit(2)

@@ -89,6 +89,13 @@ def main():
             continue
         c = run(os.path.join(REASON, "check_gen.py"), out, pf, "--root", tmp)
         report(name + "_proof", c.returncode == 0 and "CHECKED" in c.stdout, c.stdout.strip()[-60:])
+    # axiom selection: the irrelevant axiom is left out and the smaller clause set still checks
+    sel = os.path.join(tmp, "select.p")
+    open(sel, "w").write(PROBLEMS["skolem"] + "fof(noise, axiom, ! [X] : (q(X) => r(X))).\n")
+    r = run(os.path.join(FOF, "fof2cnf.py"), sel, "--root", tmp, "--sine", "1.2:1000", sel + ".cnf.p", sel + ".json")
+    kept = {s["name"] for s in json.load(open(sel + ".json"))["sources"]}
+    good, note = checks(sel, sel + ".cnf.p", sel + ".json")
+    report("sine_selection", r.returncode == 0 and "noise" not in kept and "a1" in kept and good, note)
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
 

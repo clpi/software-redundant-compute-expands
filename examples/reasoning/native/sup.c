@@ -26,7 +26,7 @@ static void die(const char *m) { fprintf(stderr, "sup: %s\n", m); exit(2); }
 static void *xmalloc(size_t n) { void *p = malloc(n ? n : 1); if (!p) die("out of memory"); return p; }
 static void *xrealloc(void *p, size_t n) { p = realloc(p, n ? n : 1); if (!p) die("out of memory"); return p; }
 static int VARSUP = 1, IRRON = 1, BREFL = 1, SIDEON = 1, NOSTAMP;
-static int HALT; static double DEADLINE = 1e30; static long HALTCHK;   /* the time limit, checked inside a long given-clause step too */
+static int HALT; static double DEADLINE = 1e30; static long HALTCHK, PAIRSTEP;   /* the time limit, checked inside a long given-clause step too */
 static double now_s(void);
 static void halt_check(void);
 static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -1082,6 +1082,7 @@ static void pt_flat(int t, ivec2 *out) {   /* preorder tokens of a clause term (
    every combination of their arguments' generalizations, at most 1001 per term */
 typedef struct { ivec2 *g; int n, cap; } gvec;
 static void gv_push(gvec *a, ivec2 x) { if (a->n == a->cap) { a->cap = a->cap ? 2 * a->cap : 8; a->g = xrealloc(a->g, a->cap * sizeof(ivec2)); } a->g[a->n++] = x; }
+#define PTCAP 200000   /* generalizations kept for one goal side at most */
 static int GFRESH; static int *GTVN, GTVCAP;   /* per term id: fresh variables its occurrences became so far */
 static int **GTVL;
 static gvec pt_gens(int t, int truet, gvec *all) {
@@ -1089,12 +1090,14 @@ static gvec pt_gens(int t, int truet, gvec *all) {
     int key = truet ? 0 : t + 1;   /* $true is its own entry */
     if (key >= GTVCAP) { int nc = GTVCAP ? GTVCAP : 1024; while (nc <= key) nc *= 2; GTVN = xrealloc(GTVN, nc * sizeof(int)); GTVL = xrealloc(GTVL, nc * sizeof(int *)); for (int i = GTVCAP; i < nc; i++) { GTVN[i] = 0; GTVL[i] = NULL; } GTVCAP = nc; }
     GTVL[key] = xrealloc(GTVL[key], (GTVN[key] + 1) * sizeof(int)); GTVL[key][GTVN[key]++] = -(++GFRESH) - 100000;
-    for (int i = 0; i < GTVN[key]; i++) { ivec2 x = {0, 0, 0}; pv_push(&x, GTVL[key][i]); gv_push(&res, x); }
+    for (int i = GTVN[key] > 64 ? GTVN[key] - 64 : 0; i < GTVN[key]; i++) { ivec2 x = {0, 0, 0}; pv_push(&x, GTVL[key][i]); gv_push(&res, x); }   /* the 64 latest: a term shared thousands of times would be quadratic */
     if (!truet && ISVAR(t)) return res;
+    if ((++SUBSTEP & 4095) == 0) halt_check();
+    if (all->n > PTCAP || HALT) return res;   /* a goal with huge terms: stop adding generalizations (E caps per term only) */
     if (truet || T[t].n == 0) { ivec2 x = {0, 0, 0}, y = {0, 0, 0}; pv_push(&x, truet ? 1 : T[t].f + 2); pv_push(&y, x.v[0]); gv_push(&res, x); gv_push(all, y); return res; }
     int n = T[t].n; gvec *sg = xmalloc(n * sizeof(gvec)); int *cur = xmalloc(n * sizeof(int));
     for (int i = 0; i < n; i++) { sg[i] = pt_gens(ARG(t, i), 0, all); cur[i] = 0; }
-    for (int it = 0; it <= 1000; it++) {
+    for (int it = 0; it <= 1000 && all->n <= PTCAP; it++) {
         ivec2 x = {0, 0, 0}, y = {0, 0, 0}; pv_push(&x, T[t].f + 2);
         for (int i = 0; i < n; i++) { ivec2 *a = &sg[i].g[cur[i]]; for (int k = 0; k < a->n; k++) pv_push(&x, a->v[k]); }
         for (int k = 0; k < x.n; k++) pv_push(&y, x.v[k]);
@@ -2415,7 +2418,7 @@ int main(int argc, char **argv) {
         for (long i = 1; i < NINPUTS; i++) { int x = INPUTS[i]; double w = uw[i]; long j = i; while (j > 0 && uw[j - 1] > w) { INPUTS[j] = INPUTS[j - 1]; uw[j] = uw[j - 1]; j--; } INPUTS[j] = x; uw[j] = w; }
         free(uw);
     }
-    for (long i = 0; i < NINPUTS && REFUTED < 0; i++) {
+    for (long i = 0; i < NINPUTS && REFUTED < 0 && !HALT; i++) {
         int c = INPUTS[i]; if (C[c].n == 0) { REFUTED = c; break; }
         int s = simplify(c); if (s < 0) continue; if (C[s].n == 0) { REFUTED = s; break; }
         C[s].init = 1;
@@ -2493,13 +2496,13 @@ int main(int argc, char **argv) {
         if (URR) { urr_given(g); flush(); }
         if (EEXACT) {   /* E: g's equations into every processed clause (g's literals from the last), then every
                            processed clause into g (again from g's last literal) */
-            for (int li = C[g].n - 1; li >= 0; li--) { IPI = li; for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) { int a = ACT[i]; if (C[a].st != 2) continue; infer_pair(g, a); flush(); } }
+            for (int li = C[g].n - 1; li >= 0; li--) { IPI = li; for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) { int a = ACT[i]; if ((++PAIRSTEP & 255) == 0) halt_check(); if (C[a].st != 2) continue; infer_pair(g, a); flush(); } }
             IPI = -1;
-            for (int lj = C[g].n - 1; lj >= 0; lj--) { IPJ = lj; for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) { int a = ACT[i]; if (C[a].st != 2 || a == g) continue; infer_pair(a, g); flush(); } }
+            for (int lj = C[g].n - 1; lj >= 0; lj--) { IPJ = lj; for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) { int a = ACT[i]; if ((++PAIRSTEP & 255) == 0) halt_check(); if (C[a].st != 2 || a == g) continue; infer_pair(a, g); flush(); } }
             IPJ = -1;
         } else
         for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) {
-            int a = ACT[i]; if (C[a].st != 2) continue;
+            int a = ACT[i]; if ((++PAIRSTEP & 255) == 0) halt_check(); if (C[a].st != 2) continue;
             infer_pair(g, a); flush();
             if (a != g) { infer_pair(a, g); flush(); }
         }
