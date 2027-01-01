@@ -2,7 +2,8 @@
 """fof/fof2cnf.py and fof/check_fof.py: first-order problems to clauses, checked end to end.
 
 Small first-order problems are converted, the conversion is checked, sup proves the clause set and
-check_gen.py checks the proof. Then the checker must reject conversions broken on purpose: a clause that
+check_gen.py checks the proof; the simplifications after clause form are used and every step is replayed by
+the checker. Then the checker must reject conversions broken on purpose: a clause that
 does not follow, a Skolem function missing an argument or used for two existentials, a name that is not
 fresh, a conjecture left unnegated, and two conjectures negated one by one instead of together.
 
@@ -39,6 +40,33 @@ fof(a1, axiom, ! [X] : ((p1(X) & p2(X) & p3(X) & p4(X)) | (q1(X) & q2(X) & q3(X)
                        | (r1(X) & r2(X) & r3(X) & r4(X)) | (s1(X) & s2(X) & s3(X) & s4(X)))).
 fof(a2, axiom, ! [X] : (~ p1(X) & ~ q2(X) & ~ r3(X))).
 fof(goal, conjecture, ? [X] : s4(X)).
+""",
+    # the simplifications after clause form: an unused definition left out, equality resolution on X != c,
+    # two constants made equal by b = c, unit resolution with the unit that gives, and a pure predicate w
+    "simplify": """
+fof(d1, axiom, ! [X] : (unused(X) <=> (q(X) & r(X)))).
+fof(a1, axiom, ! [X, Y] : ((X = c & p(Y)) => s(X, Y))).
+fof(a2, axiom, b = c).
+fof(a3, axiom, p(b)).
+fof(a4, axiom, ~ p(b) | k).
+fof(a6, axiom, k => t(c)).
+fof(a7, axiom, ! [X] : (t(X) => s(X, X))).
+fof(a5, axiom, ! [X] : (s(X, X) => w(X))).
+fof(goal, conjecture, s(c, b)).
+""",
+    # equality resolution that makes two literals one: X != a | p(X) | p(a) becomes the unit p(a)
+    "merged_literals": """
+fof(a1, axiom, ! [X] : (X != a | p(X) | p(a))).
+fof(goal, conjecture, p(a)).
+""",
+    # chained X != f(Y, Y): substituting them all would double the term at every link; simplification stops
+    "chained_equalities": """
+fof(a1, axiom, ! [X0,X1,X2,X3,X4,X5,X6,X7,X8,X9,X10,X11,X12,X13,X14,X15,X16,X17,X18,X19] : (
+   X0 != f(X1,X1) | X1 != f(X2,X2) | X2 != f(X3,X3) | X3 != f(X4,X4) | X4 != f(X5,X5) | X5 != f(X6,X6)
+ | X6 != f(X7,X7) | X7 != f(X8,X8) | X8 != f(X9,X9) | X9 != f(X10,X10) | X10 != f(X11,X11) | X11 != f(X12,X12)
+ | X12 != f(X13,X13) | X13 != f(X14,X14) | X14 != f(X15,X15) | X15 != f(X16,X16) | X16 != f(X17,X17)
+ | X17 != f(X18,X18) | X18 != f(X19,X19) | q(X0))).
+fof(goal, conjecture, ? [X] : q(X)).
 """,
     # two conjectures: their conjunction is what gets negated
     "two_conjectures": """
@@ -136,8 +164,62 @@ def main():
     import fofparse
     f = fofparse._P(fofparse.tokens("p(_, _, _Anon1, _1)")).formula()
     report("anonymous_variables_fresh", len({v[1] for v in f[2]}) == 4, str(f[2]))
+    size = os.path.getsize(os.path.join(tmp, "chained_equalities.p.cnf.p"))
+    report("simplification_size_capped", size < 200_000, f"{size} bytes")
+    # inputs built to make simplification quadratic or worse: a long chain of constant equalities under large
+    # clauses, and a long chain of definitions each used only by the next; both must convert fast and check
+    import time
+    n = 3000
+    chain = "".join(f"fof(e{i}, axiom, c{i} = c{i + 1}).\n" for i in range(n))
+    # c{n} occurs most, so it is the representative; c0 is n rewrite steps from it, in 50 clauses of 100 arguments
+    anchor = "".join(f"fof(z{j}, axiom, t{j}(c{n})).\n" for j in range(80))
+    big = anchor + "".join(f"fof(w{j}, axiom, p{j}(c0,{','.join(f'k{j}_{m}' for m in range(99))})).\n" for j in range(50))
+    defs = "".join(f"fof(d{i}, axiom, ! [X] : (r{i}(X) <=> r{i + 1}(X))).\n" for i in range(n))
+    for nm, text in (("long_equality_chain", chain + big + "fof(g, conjecture, q(c0) => q(c%d)).\n" % n),
+                     ("long_definition_chain", defs + "fof(g, conjecture, s(a) => s(a)).\n"),
+                     # one substitution whose result would be huge: X occurs 2,000 times, t has 2,000 nodes
+                     ("one_large_substitution", "fof(a1, axiom, ! [X] : (X != " + "f(" * 1999 + "a" + ")" * 1999
+                      + " | q(" + ",".join(["X"] * 2000) + "))).\nfof(g, conjecture, q(b) => q(b)).\n"),
+                     # one clause with 20,000 independent X != c literals: equality resolution removes one per step
+                     ("many_equalities_one_clause", "fof(a1, axiom, ! [" + ",".join(f"X{i}" for i in range(20000))
+                      + "] : (" + " | ".join(f"X{i} != c{i}" for i in range(20000)) + " | r)).\nfof(g, conjecture, s => s).\n"),
+                     # a ground clause of 20,000 literals, each resolved away by its own ground unit
+                     ("many_unit_resolutions", "".join(f"fof(u{i}, axiom, p{i}(a)).\n" for i in range(20000))
+                      + "fof(w, axiom, q | " + " | ".join(f"~ p{i}(a)" for i in range(20000)) + ").\nfof(g, conjecture, s => s).\n")):
+        t0 = time.time()
+        p, out, cert = convert(nm, text)
+        good, note = checks(p, out, cert)
+        dt = time.time() - t0      # converting and checking together
+        report(nm + "_bounded", good and dt < 10, f"{dt:.1f} s, {note[-50:]}")
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
+    sc = json.load(open(os.path.join(tmp, "simplify.p.cert.json")))
+    stxt = open(os.path.join(tmp, "simplify.p.cnf.p")).read()
+    kinds = {st[0] for cl in sc["clauses"] + sc["units"] if len(cl) > 3 for st in cl[4]}
+    srcs = {x["name"] for x in sc["sources"]}
+    report("simplifications_used", {"eqres", "rw", "ur"} <= kinds and "d1" not in srcs and "w(" not in stxt
+           and "unused" not in stxt, f"{sorted(kinds)}; sources {sorted(srcs)}")
+    # the checker replays every step itself and refuses steps that are not sound
+    import check_fof
+    X, c, fc = ("var", "X"), ("fn", "c", []), ("fn", "f", [("var", "X")])
+    bad_steps = {
+        "equality_resolution_variable_in_term":
+            ([(False, ("eq", X, fc)), (True, ("atom", "p", [X]))], [["eqres", "X", "f(X)"]], {}),
+        "equality_resolution_missing_literal":
+            ([(True, ("atom", "p", [X]))], [["eqres", "X", "c"]], {}),
+        "rewrite_by_nonconstant_unit":
+            ([(True, ("atom", "p", [c]))], [["rw", "u1", 1]],
+             {"u1": (True, check_fof.frz_atom(("eq", ("fn", "f", [c]), c)))}),
+        "unit_resolution_removing_nothing":
+            ([(True, ("atom", "p", [c]))], [["ur", "u1"]], {"u1": (True, check_fof.frz_atom(("atom", "p", [c])))}),
+        "unknown_step": ([(True, ("atom", "p", [c]))], [["drop"]], {}),
+    }
+    for nm, (ls, steps, units) in bad_steps.items():
+        try:
+            check_fof.replay(ls, steps, units)
+            report("rejects_" + nm, False, "accepted")
+        except check_fof.Bad as e:
+            report("rejects_" + nm, True, str(e)[:60])
 
     # ---- broken conversions that the checker must reject ----
     def broken(name, base, edit):
@@ -196,6 +278,22 @@ def main():
         return txt + "cnf(bad,negated_conjecture,( ~ p )).\n", \
             dict(c, clauses=c["clauses"] + [["bad", "src", len(c["sources"]) - 1]])
 
+    def stronger_result(txt, c):   # a simplified clause made stronger than its steps give
+        e = next(cl for cl in c["clauses"] if len(cl) > 3 and cl[4])
+        import re
+        line = next(l for l in txt.splitlines() if l.startswith(f"cnf({e[0]},"))
+        body = re.search(r",\( (.*) \)\)\.$", line).group(1)
+        first = body.split(" | ")[0]
+        return txt.replace(line, line.replace(body, first)), c
+
+    def forged_unit(txt, c):       # a unit whose clause before simplification does not follow from its source
+        u = c["units"][0]
+        u[3] = "q(zz)"
+        u[4] = []
+        return txt, c
+
+    broken("stronger_simplified_clause", "simplify", stronger_result)
+    broken("forged_unit", "simplify", forged_unit)
     broken("extra_clause", "skolem", extra_clause)
     broken("missing_skolem_argument", "skolem", drop_argument)
     broken("reused_skolem_function", "skolem", reuse_skolem)

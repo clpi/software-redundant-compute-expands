@@ -14,6 +14,9 @@
  * usage: sup PROBLEM.p [--root DIR] [--limit S] [--proof-json OUT] [--nosel] [--ratio N]
  */
 #define _GNU_SOURCE
+#include <sys/resource.h>
+#include <limits.h>
+#include <unistd.h>
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,7 +43,7 @@ static int sym_of(const char *s, int a) {
     GROW(SY, NSY, CSY); SY[NSY].name = strdup(s); SY[NSY].arity = a; SY[NSY].freq = 0; SY[NSY].nm = -1; SY[NSY].conj = 0; SY[NSY].kw = 1; SY[NSY].tg = 0; SY[NSY].occ = NSY; return NSY++;
 }
 static int EQ = -1;
-typedef struct { int f, n, a0, w, ew; unsigned char gr; uint64_t mask; } term;   /* f < 0: variable -f-1; w = symbol count; ew = passive-queue weight; mask = symbols below (all three kept per shared term, so no walk of the term tree) */
+typedef struct { int f, n, a0, w, ew, dp; unsigned char gr; uint64_t mask; } term;   /* f < 0: variable -f-1; dp = depth (a variable or constant is 1); w = symbol count; ew = passive-queue weight; mask = symbols below (all three kept per shared term, so no walk of the term tree) */
 #define WCAP (1 << 29)
 static int satadd(int a, int b) { long s = (long)a + b; return s > WCAP ? WCAP : (int)s; }
 static term *T; static int NT, CT;
@@ -61,14 +64,20 @@ static int mk(int f, int n, const int *a) {
     GROW(T, NT, CT); while (NAR + n >= CAR) { CAR = CAR ? CAR * 2 : 1 << 16; AR = xrealloc(AR, CAR * sizeof(int)); }
     int id = NT++; T[id].f = f; T[id].n = n; T[id].a0 = (int)NAR; memcpy(AR + NAR, a, n * sizeof(int)); NAR += n;
     int w = f >= 0 ? SY[f].kw : 1, gr = f >= 0, ew = f >= 0 ? (SY[f].conj ? 2 : 3) : 2; uint64_t m = f >= 0 ? 1ULL << (f & 63) : 0;
-    for (int i = 0; i < n; i++) { w = satadd(w, T[a[i]].w); ew = satadd(ew, T[a[i]].ew); gr &= T[a[i]].gr; m |= T[a[i]].mask; }
-    T[id].w = w; T[id].ew = ew; T[id].mask = m; T[id].gr = gr; TH[j] = id; return id;
+    int dp = 0;
+    for (int i = 0; i < n; i++) { w = satadd(w, T[a[i]].w); ew = satadd(ew, T[a[i]].ew); gr &= T[a[i]].gr; m |= T[a[i]].mask; if (T[a[i]].dp > dp) dp = T[a[i]].dp; }
+    T[id].w = w; T[id].ew = ew; T[id].mask = m; T[id].gr = gr; T[id].dp = dp < INT_MAX ? dp + 1 : dp; TH[j] = id; return id;
 }
 static int mkvar(int v) { return mk(-v - 1, 0, NULL); }
 
 /* ---------------- unification over banks (two clauses renamed apart) and one-way matching */
 #define MAXV 512
 #define MAXARITY 256
+/* term depth: an input term deeper than MAXDEPTH is refused, and an inference whose result would be deeper is not
+   made (so no proof is lost that uses only terms this deep). Every recursion over terms is then bounded by a few
+   times MAXDEPTH, which keeps the stack small however the input is built */
+#define MAXDEPTH 1000
+#define MAXREC (4 * MAXDEPTH)
 #define NBANK 3
 #define MB 2
 static int BT[NBANK][MAXV], BB[NBANK][MAXV];
@@ -77,9 +86,13 @@ static unsigned long long IST = 1;   /* bumped whenever bindings or the renaming
 static void bind(int b, int v, int t, int tb) { IST++; BT[b][v] = t; BB[b][v] = tb; TRB[NTR] = b; TRV[NTR] = v; if (++NTR >= (1 << 18)) die("trail overflow"); }
 static void undo_to(int m) { if (NTR > m) IST++; while (NTR > m) { NTR--; BT[TRB[NTR]][TRV[NTR]] = -1; } }
 static inline void deref(int *t, int *b) { while (ISVAR(*t)) { int u = BT[*b][VNO(*t)]; if (u < 0) return; *b = BB[*b][VNO(*t)]; *t = u; } }
-static int occurs(int v, int vb, int t, int b) {
+static int REC;   /* depth of the recursion under way in occurs, unify and inst */
+static int occurs(int v, int vb, int t, int b) {   /* past MAXREC levels: answers yes, so the unifier fails */
     deref(&t, &b); if (ISVAR(t)) return VNO(t) == v && b == vb; if (T[t].gr) return 0;
-    for (int i = 0; i < T[t].n; i++) if (occurs(v, vb, ARG(t, i), b)) return 1; return 0;
+    if (++REC > MAXREC) { REC--; return 1; }
+    for (int i = 0; i < T[t].n; i++)
+        if (occurs(v, vb, ARG(t, i), b)) { REC--; return 1; }
+    REC--; return 0;
 }
 static long NUNI;
 static int unify(int s, int sb, int t, int tb) {
@@ -89,8 +102,9 @@ static int unify(int s, int sb, int t, int tb) {
     if (T[s].f != T[t].f) return 0;
     if (T[s].gr && T[t].gr) return s == t;
     if (s == t && sb == tb) return 1;
-    for (int i = 0; i < T[s].n; i++) if (!unify(ARG(s, i), sb, ARG(t, i), tb)) return 0;
-    return 1;
+    if (++REC > MAXREC) { REC--; return 0; }   /* too deep: no unifier (an inference not made, never a wrong one) */
+    for (int i = 0; i < T[s].n; i++) if (!unify(ARG(s, i), sb, ARG(t, i), tb)) { REC--; return 0; }
+    REC--; return 1;
 }
 /* match pattern g (variables in bank MB) onto s, whose variables are constants here */
 static int match(int g, int s) {
@@ -119,7 +133,9 @@ static int inst(int t, int b) {
     deref(&t, &b);
     if (ISVAR(t)) { int v = VNO(t); if (RMAP[b][v] < 0) { if (RMN >= MAXV) { RMOVER = 1; return mkvar(0); } RMAP[b][v] = RMN; RMB[RMN] = b; RMV[RMN] = v; RMN++; } return mkvar(RMAP[b][v]); }
     if (T[t].gr) return t; int r = inst_memo_get(t, b); if (r >= 0) return r;
-    int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = inst(ARG(t, i), b); r = mk(T[t].f, T[t].n, a); inst_memo_put(t, b, r); return r;
+    if (REC >= MAXREC) { RMOVER = 1; return mkvar(0); }   /* the result would be far too deep: finish drops it */
+    REC++; int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = inst(ARG(t, i), b); REC--;
+    r = mk(T[t].f, T[t].n, a); inst_memo_put(t, b, r); return r;
 }
 static int inst_rep(int t, int b, const int *path, int len, int r, int rb) {   /* t with the subterm at path replaced by r */
     if (len == 0) return inst(r, rb);
@@ -335,6 +351,10 @@ static int select_complex(int c) {   /* E's SelectComplex: a negative x != y; el
     for (int i = 0; i < C[c].n; i++) { if (SG(c, i) || ISLAB(c, i)) continue; int d = lit_diff(AT(c, i)); if (d > bw) { bw = d; best = i; } }
     return best;
 }
+static int *PCNT, CPCNT;   /* per predicate: eligible positive literals of processed clauses (for lookahead selection) */
+static int *NCNT, CNCNT;   /* per predicate: eligible negative literals of processed clauses */
+static void ncnt_add(int f) { if (f >= CNCNT) { int n = CNCNT ? CNCNT : 64; while (n <= f) n *= 2; NCNT = xrealloc(NCNT, n * sizeof(int)); memset(NCNT + CNCNT, 0, (n - CNCNT) * sizeof(int)); CNCNT = n; } NCNT[f]++; }
+static void pcnt_add(int f) { if (f >= CPCNT) { int n = CPCNT ? CPCNT : 64; while (n <= f) n *= 2; PCNT = xrealloc(PCNT, n * sizeof(int)); memset(PCNT + CPCNT, 0, (n - CPCNT) * sizeof(int)); CPCNT = n; } PCNT[f]++; }
 static void set_elig(int c) {   /* maximal literals, then selection, before any substitution */
     clause *x = &C[c]; x->sel = -1; x->psel = 0;
     int nmax = 0, pos = 0, neg = 0;
@@ -356,6 +376,31 @@ static void set_elig(int c) {   /* maximal literals, then selection, before any 
             x->sel = best;
         }
         return;
+    }
+    if (SELON == 11 || SELON == 12) {   /* lookahead over the negative literals and the maximal positive ones: the literal with the fewest
+                            eligible partners among the processed clauses; if that is a maximal positive literal, nothing is
+                            selected (ordered inferences on the maximal literals), else that negative literal is. 11 counts the
+                            input clauses' literals, 12 those and the processed clauses' eligible ones */
+        int best = -1, bpos = 0; long bk = 0;
+        for (int i = 0; i < x->n; i++) {
+            if (ISLAB(c, i) || (SG(c, i) && !EL(c, i))) continue; int a = AT(c, i), f = T[a].f;
+            int *cnt = SG(c, i) ? NCNT : PCNT; int cc = SG(c, i) ? CNCNT : CPCNT;
+            long k = ((long)(f < cc ? cnt[f] : 0) << 24) - T[a].w;
+            if (best < 0 || k < bk) { bk = k; best = i; bpos = SG(c, i); }
+        }
+        x->sel = bpos ? -1 : best; return;
+    }
+    if (SELON == 9 || SELON == 10) {   /* lookahead: the negative literal whose predicate heads the fewest eligible positive
+                                          literals among the processed clauses (fewest inference partners), heaviest on
+                                          a tie; 10 only when the clause is not Horn with one maximal literal */
+        if (SELON == 10 && pos <= 1 && nmax == 1) return;
+        int best = -1; long bk = 0;
+        for (int i = 0; i < x->n; i++) {
+            if (SG(c, i) || ISLAB(c, i)) continue; int a = AT(c, i), f = T[a].f;
+            long k = ((long)(f < CPCNT ? PCNT[f] : 0) << 24) - T[a].w;
+            if (best < 0 || k < bk) { bk = k; best = i; }
+        }
+        x->sel = best; return;
     }
     int horn = pos <= 1;
     if (SELON == 4) { x->sel = select_complex(c); x->psel = PSEL && SCDIFF && x->sel >= 0; return; }                         /* E's SelectComplex */
@@ -402,9 +447,10 @@ static void e_order(int rule, int p1) {
     NN = 0;
     for (int pass = 1; pass >= 0; pass--) for (int i = 0; i < n; i++) if ((sg[i] != 0) == pass) push_lit(sg[i], at[i]);
 }
+static int too_deep(void) { for (int i = 0; i < NN; i++) if (T[NAT[i]].dp > MAXDEPTH) return 1; return 0; }
 static int EPM;   /* EORD 2: index of the rewritten literal among those pushed */
 static int finish(char rule, int p1, int p2, int a, int b, int d, int e, const int *path, int plen) {
-    if (RMOVER || NN >= 4096) { inst_reset(); EORD = 0; return -1; }
+    if (RMOVER || NN >= 4096 || too_deep()) { inst_reset(); EORD = 0; NN = 0; return -1; }
     if (EEXACT) {
         if (EORD == 2 && EPM > 0 && EPM < NN) { char s0 = NSG[EPM]; int a0 = NAT[EPM]; for (int i = EPM; i > 0; i--) { NSG[i] = NSG[i - 1]; NAT[i] = NAT[i - 1]; } NSG[0] = s0; NAT[0] = a0; }
         e_order(rule, p1);
@@ -420,7 +466,7 @@ static int finish(char rule, int p1, int p2, int a, int b, int d, int e, const i
 
 /* the same, for literals already in the parent's variables (a rewrite step): no renaming, nv as given */
 static int finish_keep(char rule, int p1, int p2, int a, int b, int d, int e, const int *path, int plen, int nv) {
-    if (NN >= 4096) return -1;
+    if (NN >= 4096 || too_deep()) { NN = 0; return -1; }
     char sg[4096]; int at[4096], n = 0;
     for (int i = 0; i < NN; i++) { int dup = 0; for (int j = 0; j < n && !dup; j++) if (sg[j] == NSG[i] && at[j] == NAT[i]) dup = 1; if (!dup) { sg[n] = NSG[i]; at[n] = NAT[i]; n++; } }
     GENERATED++;
@@ -1402,9 +1448,13 @@ static void sup_pos(int x, int i, int d, int y, int j, int t, int depth) {
     }
 }
 static int IPI = -1, IPJ = -1;   /* --eexact: infer_pair only from literal IPI of x, only into literal IPJ of y */
+static int SLD;   /* --sld: goal-directed, incomplete: every inference has a premise that comes from the negated conjecture,
+                     and a clause that does not may resolve any of its positive literals into one that does (backward
+                     chaining from the goal, as in SLD resolution); a slice of a schedule, never the only strategy */
 static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, y in bank 1 */
+    int chain = SLD && !C[x].sos && C[y].sos;
     for (int i = 0; i < C[x].n && (REFUTED < 0 && !HALT); i++) {
-        if (!elig_from(x, i) || (IPI >= 0 && i != IPI)) continue;
+        if (!(elig_from(x, i) || (chain && SG(x, i) && !ISLAB(x, i) && !ISEQ(AT(x, i)))) || (IPI >= 0 && i != IPI)) continue;
         int a = AT(x, i);
         if (ISEQ(a)) {
             for (int dd = 0; dd < 2; dd++) {
@@ -1475,17 +1525,18 @@ static void lex(const char *b) {
     }
 }
 static int at_(const char *s) { return TI < NTK && !strcmp(TK[TI].s, s); }
-static void expect(const char *s) { if (!at_(s)) { BAD = 1; WHY = "syntax"; } else TI++; }
-static char *CVN[MAXV]; static int CNV;
+static void expect(const char *s) { if (!at_(s)) { if (!BAD) WHY = "syntax"; BAD = 1; } else TI++; }
+static char *CVN[MAXV]; static int CNV, PDEP;
 static int term_p(void) {
-    if (TI >= NTK) { BAD = 1; WHY = "syntax"; return mkvar(0); }
+    if (TI >= NTK) { if (!BAD) WHY = "syntax"; BAD = 1; return mkvar(0); }
+    if (PDEP >= MAXDEPTH) { BAD = 1; WHY = "a term nested more than 1000 deep"; TI = NTK; return mkvar(0); }
     tok *k = &TK[TI++];
     if (k->kind == 'V') {
         for (int i = 0; i < CNV; i++) if (!strcmp(CVN[i], k->s)) return mkvar(i);
         if (CNV == MAXV) die("clause has too many variables"); CVN[CNV] = k->s; return mkvar(CNV++);
     }
     int a[MAXARITY], n = 0;
-    if (at_("(")) { TI++; do { if (n == MAXARITY) die("arity above 256"); a[n++] = term_p(); } while (at_(",") && ++TI); expect(")"); }
+    if (at_("(")) { TI++; PDEP++; do { if (n == MAXARITY) die("arity above 256"); a[n++] = term_p(); } while (at_(",") && ++TI); PDEP--; expect(")"); }
     return mk(sym_of(k->s, n), n, a);
 }
 static char *readall(const char *path) {
@@ -1642,15 +1693,17 @@ static int jstr(char *buf, int cap) {
     while (*JP && *JP != '"') { if (*JP == '\\' && JP[1]) JP++; if (n + 1 < cap) buf[n++] = *JP; JP++; }
     if (*JP != '"') { JBAD = 1; return 0; } JP++; buf[n] = 0; return 1;
 }
+static int JDEP;
 static int jterm(void) {
     jws(); char name[4096];
+    if (JDEP >= MAXDEPTH) { JBAD = 1; return mkvar(0); }
     if (*JP == '"') { if (!jstr(name, sizeof name) || name[0] != '?') { JBAD = 1; return mkvar(0); }
         int v = atoi(name + 1); for (int i = 0; i < JVN; i++) if (JVNAME[i] == v) return mkvar(JVMAP[i]);
         if (JVN >= MAXV) { JBAD = 1; return mkvar(0); } JVNAME[JVN] = v; JVMAP[JVN] = JVN; JVN++; return mkvar(JVN - 1); }
     if (*JP != '[') { JBAD = 1; return mkvar(0); } JP++;
     if (!jstr(name, sizeof name)) return mkvar(0);
     int a[MAXARITY], n = 0; jws();
-    while (*JP == ',') { JP++; if (n == MAXARITY) { JBAD = 1; return mkvar(0); } a[n++] = jterm(); jws(); }
+    JDEP++; while (*JP == ',') { JP++; if (n == MAXARITY) { JBAD = 1; JDEP--; return mkvar(0); } a[n++] = jterm(); jws(); } JDEP--;
     if (*JP != ']') { JBAD = 1; return mkvar(0); } JP++;
     if (!strcmp(name, "=") && n == 2) { if (EQ < 0) EQ = sym_of("=", 2); return mk(EQ, 2, a); }
     return mk(sym_of(name, n), n, a);
@@ -2288,6 +2341,18 @@ static void urr_given(int g) {
 }
 static const char *HARVEST; static int HLITS = 1, HWMAX = 12;
 int main(int argc, char **argv) {
+    {   /* term depth is capped (MAXDEPTH), so every recursion is bounded; a 64 MiB stack leaves room for the
+           deepest call chains (raise the soft limit if it is lower, then start again once) */
+        struct rlimit rl; const rlim_t want = (rlim_t)64 << 20;
+        if (!getenv("SUP_STACK_SET") && !getrlimit(RLIMIT_STACK, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < want) {
+            rlim_t to = (rl.rlim_max == RLIM_INFINITY || rl.rlim_max > want) ? want : rl.rlim_max;
+            if (to > rl.rlim_cur) {
+                rl.rlim_cur = to;
+                if (setrlimit(RLIMIT_STACK, &rl)) fprintf(stderr, "%% note: could not raise the stack limit; very deep terms may crash sup\n");
+                else { setenv("SUP_STACK_SET", "1", 1); execv("/proc/self/exe", argv); fprintf(stderr, "%% note: could not restart with a larger stack; very deep terms may crash sup\n"); }
+            }
+        }
+    }
     if (argc < 2) { fprintf(stderr, "usage: sup PROBLEM.p [--root DIR] [--limit S] [--proof-json OUT] [--nosel] [--ratio N]\n"); return 2; }
     const char *prob = argv[1], *root = NULL, *out = NULL, *LIBPATH = NULL; double limit = 30;
     for (int i = 2; i < argc; i++) {
@@ -2316,6 +2381,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--sos") && i + 1 < argc) SOSM = argv[++i][0];
         else if (!strcmp(argv[i], "--nwc") && i + 1 < argc) NWC = atof(argv[++i]);
         else if (!strcmp(argv[i], "--lrs")) LRS = 1;
+        else if (!strcmp(argv[i], "--sld")) SLD = 1;
         else if (!strcmp(argv[i], "--urr")) URR = 1;
         else if (!strcmp(argv[i], "--lib") && i + 1 < argc) LIBPATH = argv[++i];
         else if (!strcmp(argv[i], "--axioms-only")) AXONLY = 1;
@@ -2418,6 +2484,8 @@ int main(int argc, char **argv) {
         for (long i = 1; i < NINPUTS; i++) { int x = INPUTS[i]; double w = uw[i]; long j = i; while (j > 0 && uw[j - 1] > w) { INPUTS[j] = INPUTS[j - 1]; uw[j] = uw[j - 1]; j--; } INPUTS[j] = x; uw[j] = w; }
         free(uw);
     }
+    if (SELON >= 11)   /* lookahead 11 and 12 start from the input's literals: how many of each predicate and sign */
+        for (long i = 0; i < NINPUTS; i++) { int c = INPUTS[i]; for (int k = 0; k < C[c].n; k++) if (!ISLAB(c, k)) { if (SG(c, k)) pcnt_add(T[AT(c, k)].f); else ncnt_add(T[AT(c, k)].f); } }
     for (long i = 0; i < NINPUTS && REFUTED < 0 && !HALT; i++) {
         int c = INPUTS[i]; if (C[c].n == 0) { REFUTED = c; break; }
         int s = simplify(c); if (s < 0) continue; if (C[s].n == 0) { REFUTED = s; break; }
@@ -2483,6 +2551,11 @@ int main(int argc, char **argv) {
         if (all_labels(s)) { C[s].st = 6; add_pcl(s); continue; }
         if (try_split(s)) { C[s].st = 4; if (REFUTED >= 0) break; continue; }
         g = s; set_elig(g); C[g].st = 2; GIVEN++;
+        if (SELON >= 9 && SELON != 11) for (int i = 0; i < C[g].n; i++) {
+            if (ISLAB(g, i)) continue;
+            if (elig_from(g, i)) pcnt_add(T[AT(g, i)].f);
+            if (!SG(g, i) && elig_into(g, i)) ncnt_add(T[AT(g, i)].f);
+        }
         GROW(ACT, NACT, CACT); ACT[NACT++] = g; fsub_add(g);
         if (C[g].n == 1 && SG(g, 0) && ISEQ(AT(g, 0))) {
             int e = AT(g, 0), o = kbo(ARG(e, 0), ARG(e, 1));
@@ -2492,7 +2565,7 @@ int main(int argc, char **argv) {
         if (C[g].n == 1 && !ISLAB(g, 0)) add_unit(g);
         if (BACKON) backward(g);
         if (PRESAT == 1) continue;   /* interreduction: simplification only */
-        infer_self(g); flush();
+        if (!SLD || C[g].sos) { infer_self(g); flush(); }
         if (URR) { urr_given(g); flush(); }
         if (EEXACT) {   /* E: g's equations into every processed clause (g's literals from the last), then every
                            processed clause into g (again from g's last literal) */
@@ -2503,6 +2576,7 @@ int main(int argc, char **argv) {
         } else
         for (long i = 0; i < NACT && (REFUTED < 0 && !HALT); i++) {
             int a = ACT[i]; if ((++PAIRSTEP & 255) == 0) halt_check(); if (C[a].st != 2) continue;
+            if (SLD && !C[g].sos && !C[a].sos) continue;
             infer_pair(g, a); flush();
             if (a != g) { infer_pair(a, g); flush(); }
         }

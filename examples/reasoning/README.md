@@ -445,6 +445,7 @@ Simulator, data, scripts and logs in `reasoning/receipts-sup-v23`.
 |---|---|---|---|---|---|
 | `bench/test9.txt`, 300 (seed 20261219), schedule v20 | 252 | 247 | 271 | 277 | 2 (SET098-6, SET104-6) |
 | `bench/test10.txt`, 300 first-order (seed 20261220), checked front end, `sup_fof.schedule` | 207 | 205 | 238 | 251 | 1 (SEU192+2) |
+| `bench/test11.txt`, 400 first-order (seed 20270101), checked simplification, retrained `sup_fof.schedule` | 309 | 287 | 335 | 347 | 2 (LAT339+1, NUM596+1) |
 
 Every one of the 252 proofs checked. test9 is drawn from the same pool as the training problems, so
 unlike test3 to test8 it includes GRP, SET, SYN and SWC (244 of its 300); it is not comparable with the
@@ -491,8 +492,31 @@ Sealed test10, drawn from the 5,102 unused first-order problems before anything 
 10 s: sup 207, E 205, Vampire 238, all three 251; every sup proof checked end to end. sup proves 24 that E
 misses and 4 that Vampire misses; Vampire proves 35 that sup misses. Receipts in `reasoning/receipts-sup-v25`.
 
+Closing the gap to Vampire. On the 44 test10 problems sup missed, sup on Vampire's own clause form proved 8
+and on ours none, and the schedule left time unused whenever a slice ended early. Four changes follow.
+`fof/fof2cnf.py` now simplifies after clause form: equality resolution on X != t with X not in t, constants
+made equal by ground unit equations rewritten to one of them, unit resolution with ground unit clauses (and
+the clauses they subsume left out), axioms that only define a predicate used nowhere else left out, and
+clauses with a pure predicate left out. Each kept clause records its clause before simplification and the
+steps; `check_fof.py` checks that clause against its source as before and replays every step and every unit
+it uses, and refuses a step that is not sound. All 2,580 development problems convert and check, full and
+SInE. `native/supsched` gives each slice its share of the time still left. sup gets `--sld`, goal-directed
+backward chaining for a slice (it proves NUM310, NUM329 and NUM346, short Horn chains selection had blocked),
+lookahead selection (`--sel 9` to `12`), and a cap on term depth (1,000: deeper input is refused, a deeper
+inference is not made), which bounds every recursion so sup runs in a small stack (deep terms in
+SYN986+1.006 crashed it before). Simplification work in the converter is capped too. The schedule is retrained from 59 strategies at 1 s on 700 development problems no prover
+had run on, then the 26 best at 5 s on the 130 none proved. On 400 held-out development problems at 10 s:
+the test10 system 296, the new converter with the old schedule 307, the new system 312; E 287, Vampire 331.
+
+Sealed test11: the subset had no unused first-order problems left, so test11 is 400 of the 2,980 development
+problems no prover had run on (they had only been through the converter check), drawn before this round's
+work touched them and run once at 10 s: sup 309, E 287, Vampire 335, all three 347; every sup proof checked
+end to end. sup proves 43 that E misses and 4 that Vampire misses; Vampire proves 30 that sup misses. As a
+share of the set, the gap to Vampire went from 10.3 points on test10 to 6.5 on test11 (different sets; the
+same-problem comparison is the 296 to 312 above). Receipts in `reasoning/receipts-sup-v26`.
+
 build: `cc -O2 -o union/ufront union/ufront.c && cc -O2 -DCCHK_MAIN -o union/cchk union/cchk.c && cc -O2 -o native/sup native/sup.c -lm`.
-rerun sup on first-order problems: `ROOT=TPTP bench/run_fof.sh LIST OUTDIR` (list `bench/test10.txt`; tests: `tests/fof_smoke.py`).
+rerun sup on first-order problems: `ROOT=TPTP bench/run_fof.sh LIST OUTDIR` (lists `bench/test10.txt`, `bench/test11.txt`; tests: `tests/fof_smoke.py`).
 rerun sup: `ROOT=TPTP bench/run_sup.sh LIST OUTDIR` (env SUP, e.g. `native/supsched` with SUP_BIN, LIMIT, LIBF; lists `bench/grp-nonhorn.txt`, `bench/heldout300.txt`, `bench/fresh300.txt`, `bench/test3.txt` to `bench/test9.txt`, `bench/train2144.txt`).
 run: `PORTFOLIO=union/portfolio.py HORNC=native/horn union/ufront PROBLEM.p ROOT --limit 30`.
 
