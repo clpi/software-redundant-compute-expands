@@ -2,7 +2,8 @@
 """fof/fof2cnf.py and fof/check_fof.py: first-order problems to clauses, checked end to end.
 
 Small first-order problems are converted, the conversion is checked, sup proves the clause set and
-check_gen.py checks the proof. Then the checker must reject conversions broken on purpose: a clause that
+check_gen.py checks the proof; the simplifications after clause form are used and every step is replayed by
+the checker. Then the checker must reject conversions broken on purpose: a clause that
 does not follow, a Skolem function missing an argument or used for two existentials, a name that is not
 fresh, a conjecture left unnegated, and two conjectures negated one by one instead of together.
 
@@ -39,6 +40,19 @@ fof(a1, axiom, ! [X] : ((p1(X) & p2(X) & p3(X) & p4(X)) | (q1(X) & q2(X) & q3(X)
                        | (r1(X) & r2(X) & r3(X) & r4(X)) | (s1(X) & s2(X) & s3(X) & s4(X)))).
 fof(a2, axiom, ! [X] : (~ p1(X) & ~ q2(X) & ~ r3(X))).
 fof(goal, conjecture, ? [X] : s4(X)).
+""",
+    # the simplifications after clause form: an unused definition left out, equality resolution on X != c,
+    # two constants made equal by b = c, unit resolution with the unit that gives, and a pure predicate w
+    "simplify": """
+fof(d1, axiom, ! [X] : (unused(X) <=> (q(X) & r(X)))).
+fof(a1, axiom, ! [X, Y] : ((X = c & p(Y)) => s(X, Y))).
+fof(a2, axiom, b = c).
+fof(a3, axiom, p(b)).
+fof(a4, axiom, ~ p(b) | k).
+fof(a6, axiom, k => t(c)).
+fof(a7, axiom, ! [X] : (t(X) => s(X, X))).
+fof(a5, axiom, ! [X] : (s(X, X) => w(X))).
+fof(goal, conjecture, s(c, b)).
 """,
     # two conjectures: their conjunction is what gets negated
     "two_conjectures": """
@@ -138,6 +152,33 @@ def main():
     report("anonymous_variables_fresh", len({v[1] for v in f[2]}) == 4, str(f[2]))
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
+    sc = json.load(open(os.path.join(tmp, "simplify.p.cert.json")))
+    stxt = open(os.path.join(tmp, "simplify.p.cnf.p")).read()
+    kinds = {st[0] for cl in sc["clauses"] + sc["units"] if len(cl) > 3 for st in cl[4]}
+    srcs = {x["name"] for x in sc["sources"]}
+    report("simplifications_used", {"eqres", "rw", "ur"} <= kinds and "d1" not in srcs and "w(" not in stxt
+           and "unused" not in stxt, f"{sorted(kinds)}; sources {sorted(srcs)}")
+    # the checker replays every step itself and refuses steps that are not sound
+    import check_fof
+    X, c, fc = ("var", "X"), ("fn", "c", []), ("fn", "f", [("var", "X")])
+    bad_steps = {
+        "equality_resolution_variable_in_term":
+            ([(False, ("eq", X, fc)), (True, ("atom", "p", [X]))], [["eqres", "X", "f(X)"]], {}),
+        "equality_resolution_missing_literal":
+            ([(True, ("atom", "p", [X]))], [["eqres", "X", "c"]], {}),
+        "rewrite_by_nonconstant_unit":
+            ([(True, ("atom", "p", [c]))], [["rw", "u1", 1]],
+             {"u1": (True, check_fof.frz_atom(("eq", ("fn", "f", [c]), c)))}),
+        "unit_resolution_removing_nothing":
+            ([(True, ("atom", "p", [c]))], [["ur", "u1"]], {"u1": (True, check_fof.frz_atom(("atom", "p", [c])))}),
+        "unknown_step": ([(True, ("atom", "p", [c]))], [["drop"]], {}),
+    }
+    for nm, (ls, steps, units) in bad_steps.items():
+        try:
+            check_fof.replay(ls, steps, units)
+            report("rejects_" + nm, False, "accepted")
+        except check_fof.Bad as e:
+            report("rejects_" + nm, True, str(e)[:60])
 
     # ---- broken conversions that the checker must reject ----
     def broken(name, base, edit):
@@ -196,6 +237,22 @@ def main():
         return txt + "cnf(bad,negated_conjecture,( ~ p )).\n", \
             dict(c, clauses=c["clauses"] + [["bad", "src", len(c["sources"]) - 1]])
 
+    def stronger_result(txt, c):   # a simplified clause made stronger than its steps give
+        e = next(cl for cl in c["clauses"] if len(cl) > 3 and cl[4])
+        import re
+        line = next(l for l in txt.splitlines() if l.startswith(f"cnf({e[0]},"))
+        body = re.search(r",\( (.*) \)\)\.$", line).group(1)
+        first = body.split(" | ")[0]
+        return txt.replace(line, line.replace(body, first)), c
+
+    def forged_unit(txt, c):       # a unit whose clause before simplification does not follow from its source
+        u = c["units"][0]
+        u[3] = "q(zz)"
+        u[4] = []
+        return txt, c
+
+    broken("stronger_simplified_clause", "simplify", stronger_result)
+    broken("forged_unit", "simplify", forged_unit)
     broken("extra_clause", "skolem", extra_clause)
     broken("missing_skolem_argument", "skolem", drop_argument)
     broken("reused_skolem_function", "skolem", reuse_skolem)

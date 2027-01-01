@@ -275,6 +275,77 @@ def parse_formula(text):
     return f
 
 
+# ---- simplification steps the converter may apply after clause form (each keeps a consequence) ----
+def t_sub(t, x, r):
+    if t[0] == "var":
+        return r if t[1] == x else t
+    return ("fn", t[1], [t_sub(a, x, r) for a in t[2]])
+
+
+def t_rw(t, c, d):
+    if t[0] == "var":
+        return t
+    if t[1] == c and not t[2]:
+        return ("fn", d, [])
+    return ("fn", t[1], [t_rw(a, c, d) for a in t[2]])
+
+
+def a_map(a, fn):
+    if a[0] == "eq":
+        return ("eq", fn(a[1]), fn(a[2]))
+    return ("atom", a[1], [fn(x) for x in a[2]])
+
+
+def replay(ls, steps, units):
+    """ls: [(sign, atom)]; each step is equality resolution on x != t (x a variable not in t), dropping
+    t != t literals, or rewriting a constant by a checked ground unit equation; all keep consequences."""
+    for st in steps:
+        if st[0] == "eqres":
+            x, t = st[1], parse_term(st[2])
+            hit = None
+            for k, (sg, a) in enumerate(ls):
+                if not sg and a[0] == "eq":
+                    for u, v in ((a[1], a[2]), (a[2], a[1])):
+                        if u[0] == "var" and u[1] == x and frz(v) == frz(t):
+                            hit = k
+            if hit is None:
+                raise Bad(f"no literal {x} != {st[2]} to resolve")
+            if x in tv(t, set()):
+                raise Bad("equality resolution with a variable that occurs in its term")
+            ls = [(sg, a_map(a, lambda q: t_sub(q, x, t))) for k, (sg, a) in enumerate(ls) if k != hit]
+        elif st[0] == "refl":
+            ls = [(sg, a) for sg, a in ls if sg or a[0] != "eq" or frz(a[1]) != frz(a[2])]
+        elif st[0] == "ur":
+            u = units.get(st[1])
+            if u is None:
+                raise Bad("unit resolution with an unknown unit: " + str(st[1]))
+            usg, ua = u
+            n0 = len(ls)
+            ls = [(sg, a) for sg, a in ls if not (sg != usg and frz_atom(a) == ua)]
+            if len(ls) == n0:
+                raise Bad("unit resolution removes no literal")
+        elif st[0] == "rw":
+            u = units.get(st[1])
+            if u is None or st[2] not in (0, 1) or u[0] is not True or u[1][0] != "=" \
+                    or any(len(x) != 3 or x[1] for x in u[1][1:]):
+                raise Bad("rewrite with an unknown unit or one that does not equate two constants: " + str(st[1]))
+            c, d = u[1][1][0], u[1][2][0]
+            if st[2]:
+                c, d = d, c
+            ls = [(sg, a_map(a, lambda q: t_rw(q, c, d))) for sg, a in ls]
+        else:
+            raise Bad("unknown simplification step " + str(st[0]))
+    return ls
+
+
+def parse_term(text):
+    p = fofparse._P(fofparse.tokens(text))
+    t = p.term()
+    if p.peek() is not None:
+        raise Bad("trailing text in a certificate term")
+    return t
+
+
 def check(prob, out_p, cert, root):
     entries = fofparse.read(prob, root)
     if os.path.relpath(prob, root) != cert["problem"]:
@@ -367,21 +438,57 @@ def check(prob, out_p, cert, root):
     clauses = {n: f for n, r, f in got}
     if len(clauses) != len(got):
         raise Bad("two clauses share a name")
-    src_of = {c[0]: (c[1], c[2]) for c in cert["clauses"]}
-    if set(clauses) != set(src_of):
-        raise Bad("certificate and clause file list different clauses")
-    for nm, f in clauses.items():
-        kind, i = src_of[nm]
+    def follows(ls, kind, i, nm):
+        if kind not in ("src", "def") or not isinstance(i, int) or not 0 <= i < len(matrices if kind == "src" else dmat):
+            raise Bad(f"clause {nm} names an unknown source")
         mat = matrices[i] if kind == "src" else dmat[i]
         val = {}
         taut = False
-        for sgn, a in lits(f):
+        for sgn, a in ls:
             k = frz_atom(a)
             if val.get(k, not sgn) != (not sgn):
                 taut = True
             val[k] = not sgn
         if not taut and kleene(mat, val) is not False:
             raise Bad(f"clause {nm} does not follow from its source")
+
+    def derived(entry, nm):
+        """the literals an entry stands for: its clause, or its clause before simplification checked against
+        the source and then every step replayed"""
+        kind, i = entry[1], entry[2]
+        if len(entry) == 3:
+            return None, kind, i
+        pre = lits(parse_formula(entry[3]))
+        follows(pre, kind, i, nm)
+        return pre, kind, i
+
+    units = {}
+    for u in cert.get("units", []):
+        nm = u[0]
+        if nm in units:
+            raise Bad("two units share a name")
+        pre, kind, i = derived(u, nm)
+        ls = replay(pre, u[4], units)   # a unit may itself come from earlier units
+        if len(ls) != 1:
+            raise Bad(f"unit {nm} is not a unit clause")
+        sg, a = ls[0]
+        if free(a if a[0] == "atom" else a):
+            raise Bad(f"unit {nm} is not ground")
+        units[nm] = (sg, frz_atom(a))
+    src_of = {c[0]: c for c in cert["clauses"]}
+    if len(src_of) != len(cert["clauses"]):
+        raise Bad("certificate lists a clause twice")
+    if set(clauses) != set(src_of):
+        raise Bad("certificate and clause file list different clauses")
+    for nm, f in clauses.items():
+        e = src_of[nm]
+        pre, kind, i = derived(e, nm)
+        if pre is None:
+            follows(lits(f), kind, i, nm)
+        else:
+            got_l = {(sg, frz_atom(a)) for sg, a in replay(pre, e[4], units)}
+            if got_l != {(sg, frz_atom(a)) for sg, a in lits(f)}:
+                raise Bad(f"clause {nm} is not what its simplification steps give")
     return len(clauses)
 
 

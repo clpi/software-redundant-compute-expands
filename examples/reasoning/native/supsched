@@ -21,9 +21,18 @@ fix() { el=$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.4f", b - a 
 # check_gen.py checks every lemma's proof again, so a carried clause can save search but not pass a wrong proof.
 CARRY=${SUP_CARRY:-0}; CW=${SUP_CARRY_W:-20}
 if [ "$CARRY" = 1 ]; then CT=$(mktemp -d); LIB=$CT/lib; : > "$LIB"; trap 'rm -rf "$CT"' EXIT; fi
+# time a slice leaves unused (it saturates, gives up or is skipped) goes to the slices after it: each slice gets
+# its share of the time still left, fractions taken over the slices still to run
+fl=(); for slice in "${slices[@]}"; do o=${slice#*$'\t'}
+  if [[ " $o " == *" @alt "* ]] && [ -z "$SUP_ALT" ]; then fl+=(0); else fl+=("${slice%%$'\t'*}"); fi; done
+read -r -a suf < <(echo "${fl[@]}" | awk '{ s = 0; for (k = NF; k >= 1; k--) { s += $k; r[k] = s } for (k = 1; k <= NF; k++) printf "%s ", r[k]; print "" }')
+i=-1
 for slice in "${slices[@]}"; do
+  i=$((i+1))
   f=${slice%%$'\t'*}; opt=${slice#*$'\t'}; [ "$opt" = "$slice" ] && opt=""
-  t=$(awk -v l="$L" -v f="$f" 'BEGIN { printf "%.2f", l * f }')
+  if [[ " $opt " == *" @alt "* ]] && [ -z "$SUP_ALT" ]; then continue; fi
+  rest=${suf[$i]}
+  t=$(awk -v l="$L" -v t0="$t0" -v now="$(date +%s.%N)" -v f="$f" -v r="$rest" 'BEGIN { left = l - (now - t0); t = (r > 0 ? left * f / r : 0); printf "%.2f", (t > 0.01 ? t : 0.01) }')
   carry=()
   if [ "$CARRY" = 1 ]; then carry=(--harvest "$CT/h" --hw "$CW"); [ -s "$LIB" ] && carry+=(--lib "$LIB"); fi
   # a slice marked @alt runs on SUP_ALT, another clause form of the same problem (for example after axiom

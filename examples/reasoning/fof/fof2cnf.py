@@ -295,7 +295,250 @@ def sine(items, tol, depth):
     return keep
 
 
-def convert(path, root, sine_opt=None):
+# ---------- simplification after clause form (check_fof.py replays every step) ----------
+def asub(a, env):
+    if a[0] == "eq":
+        return ("eq", subst(a[1], env), subst(a[2], env))
+    return ("atom", a[1], tuple(subst(x, env) for x in a[2]))
+
+
+def crw_t(t, c, d):
+    if t[0] == "var":
+        return t
+    if t[1] == c and not t[2]:
+        return ("fn", d, ())
+    return ("fn", t[1], tuple(crw_t(x, c, d) for x in t[2]))
+
+
+def crw_a(a, c, d):
+    if a[0] == "eq":
+        return ("eq", crw_t(a[1], c, d), crw_t(a[2], c, d))
+    return ("atom", a[1], tuple(crw_t(x, c, d) for x in a[2]))
+
+
+def consts_t(t, acc):
+    if t[0] == "fn":
+        if not t[2]:
+            acc.add(t[1])
+        for x in t[2]:
+            consts_t(x, acc)
+    return acc
+
+
+def consts(lits):
+    acc = set()
+    for _, a in lits:
+        for x in ((a[1], a[2]) if a[0] == "eq" else a[2]):
+            consts_t(x, acc)
+    return acc
+
+
+def eqres(lits, steps):
+    """x != t with x a variable not in t: the clause holds with x := t and the literal dropped (equality
+    resolution); t != t literals are dropped (they are false). Returns None for a tautology (t = t)."""
+    while True:
+        hit = None
+        for sg, a in lits:
+            if not sg and a[0] == "eq":
+                for x, t in ((a[1], a[2]), (a[2], a[1])):
+                    if x[0] == "var" and x[1] not in tvars(t, {}):
+                        hit = (sg, a, x[1], t)
+                        break
+            if hit:
+                break
+        if not hit:
+            break
+        sg, a, x, t = hit
+        lits = frozenset((s2, asub(b, {x: t})) for s2, b in lits if (s2, b) != (sg, a))
+        steps.append(["eqres", x, pt(t)])
+    if any(not sg and a[0] == "eq" and a[1] == a[2] for sg, a in lits):
+        lits = frozenset(l for l in lits if not (not l[0] and l[1][0] == "eq" and l[1][1] == l[1][2]))
+        steps.append(["refl"])
+    if any(sg and a[0] == "eq" and a[1] == a[2] for sg, a in lits):
+        return None
+    return lits
+
+
+def simplify(clauses):
+    """clauses: [(lits, src)] -> (kept [(lits, src, pre_lits, steps)], units [(name, src, lits)])"""
+    work = []
+    for lits, src in clauses:
+        steps = []
+        out = eqres(lits, steps)
+        if out is not None:
+            work.append([out, src, lits, steps])
+    # constants made equal by ground unit clauses c = d: rewrite each to one representative and drop the unit
+    occ = {}
+    for w in work:
+        for c in consts(w[0]):
+            occ[c] = occ.get(c, 0) + 1
+    adj, units, unit_ix = {}, [], set()
+    for k, w in enumerate(work):
+        if len(w[0]) == 1:
+            (sg, a), = w[0]
+            if sg and a[0] == "eq" and all(t[0] == "fn" and not t[2] for t in (a[1], a[2])) and a[1] != a[2]:
+                c, d = a[1][1], a[2][1]
+                nm = f"u{len(units) + 1}"
+                units.append((nm, w[1], w[0], w[2], list(w[3])))
+                unit_ix.add(k)
+                adj.setdefault(c, []).append((d, nm, 0))
+                adj.setdefault(d, []).append((c, nm, 1))
+    parent, seen = {}, set()
+    for c in sorted(adj, key=lambda x: (-occ.get(x, 0), x)):
+        if c in seen:
+            continue
+        seen.add(c); queue = [c]
+        while queue:
+            n = queue.pop(0)
+            for m, nm, di in adj[n]:
+                if m not in seen:
+                    seen.add(m); parent[m] = (n, nm, 1 - di); queue.append(m)   # rewrite m -> n
+    udir = {u[0]: u for u in units}
+    kept = []
+    for k, w in enumerate(work):
+        if k in unit_ix:
+            continue
+        lits, steps = w[0], w[3]
+        while True:
+            todo = sorted(c for c in consts(lits) if c in parent)
+            if not todo:
+                break
+            c = todo[0]; n, nm, di = parent[c]
+            lits = frozenset((sg, crw_a(a, c, n)) for sg, a in lits)
+            steps.append(["rw", nm, di])
+        if steps and steps[-1][0] == "rw":
+            lits = eqres(lits, steps)
+            if lits is None:
+                continue
+        kept.append((lits, w[1], w[2], steps))
+    # ground unit clauses: a clause with the same literal is subsumed (left out), and the opposite literal is
+    # resolved away (unit resolution); repeated while new units appear
+    ulit = {}          # (sign, atom) -> unit name
+    def is_ground(a):
+        return not (tvars(a[1], {}) or tvars(a[2], {})) if a[0] == "eq" else not any(tvars(x, {}) for x in a[2])
+    changed = True
+    while changed:
+        changed = False
+        for k, (lits, src, pre, steps) in enumerate(kept):
+            if len(lits) == 1:
+                (l,) = lits
+                if l not in ulit and is_ground(l[1]):
+                    nm = f"u{len(units) + 1}"
+                    units.append((nm, src, lits, pre, list(steps)))
+                    ulit[l] = nm
+                    changed = True
+        nxt = []
+        for lits, src, pre, steps in kept:
+            if len(lits) > 1 and any(l in ulit for l in lits):
+                changed = True
+                continue                  # subsumed by a unit
+            opp = sorted((ulit[(not sg, a)], (sg, a)) for sg, a in lits if (not sg, a) in ulit)
+            if opp:
+                for nm, l in opp:
+                    lits = lits - {l}
+                    steps = steps + [["ur", nm]]
+                changed = True
+            nxt.append((lits, src, pre, steps))
+        kept = nxt
+    # pure predicates: a clause with a predicate that occurs with one sign only can be left out
+    # (leaving clauses out never makes an unsatisfiable set satisfiable)
+    while True:
+        pol = {}
+        for lits, *_ in kept:
+            for sg, a in lits:
+                if a[0] == "atom":
+                    pol.setdefault(a[1], set()).add(sg)
+        pure = {p for p, v in pol.items() if len(v) == 1}
+        if not pure:
+            break
+        kept = [k for k in kept if not any(a[0] == "atom" and a[1] in pure for _, a in k[0])]
+    return kept, [(u[0], u[1], u[2], u[3], u[4]) for u in units]
+
+
+def unused_definitions(items):
+    """Indices of axioms  ! [X..] : (p(X..) <=> phi)  whose predicate p occurs in no other formula and not in phi.
+    Leaving such a formula out keeps the problem's satisfiability either way (p can be read as phi), and leaving
+    formulas out never makes an unsatisfiable problem satisfiable. Repeated until none is left."""
+    def body(f):
+        vs = []
+        while f[0] == "all":
+            vs += f[1]; f = f[2]
+        return vs, f
+    def head(f, vs):
+        if f[0] != "atom":
+            return None
+        args = [a[1] if a[0] == "var" else None for a in f[2]]
+        if None in args or len(set(args)) != len(args) or set(args) != set(vs):
+            return None
+        return f[1]
+    drop = set()
+    while True:
+        cnt = {}
+        syms_of = {}
+        for i, it in enumerate(items):
+            if i in drop:
+                continue
+            ps = preds(it[2], set())
+            syms_of[i] = ps
+            for q in ps:
+                cnt[q] = cnt.get(q, 0) + 1
+        new = set()
+        for i, it in enumerate(items):
+            if i in drop or it[1] in ("conjecture", "negated_conjecture"):
+                continue
+            vs, f = body(it[2])
+            if f[0] != "iff":
+                continue
+            for a, b in ((f[1], f[2]), (f[2], f[1])):
+                p = head(a, vs)
+                if p and cnt.get(p) == 1 and p not in preds(b, set()) and free_ok(b, vs):
+                    new.add(i)
+                    break
+        if not new:
+            return drop
+        drop |= new
+
+
+def preds(f, acc):
+    k = f[0]
+    if k == "atom":
+        acc.add(f[1])
+    elif k in ("not",):
+        preds(f[1], acc)
+    elif k in ("and", "or"):
+        for g in f[1]:
+            preds(g, acc)
+    elif k in ("all", "ex"):
+        preds(f[2], acc)
+    elif k in ("imp", "iff", "xor", "nand", "nor"):
+        preds(f[1], acc); preds(f[2], acc)
+    return acc
+
+
+def free_ok(f, vs):
+    return set(fvars_any(f, set(), frozenset())) <= set(vs)
+
+
+def fvars_any(f, acc, bound):
+    k = f[0]
+    if k in ("atom",):
+        for a in f[2]:
+            acc |= set(tvars(a, {})) - bound
+    elif k == "eq":
+        acc |= (set(tvars(f[1], {})) | set(tvars(f[2], {}))) - bound
+    elif k == "not":
+        fvars_any(f[1], acc, bound)
+    elif k in ("and", "or"):
+        for g in f[1]:
+            fvars_any(g, acc, bound)
+    elif k in ("all", "ex"):
+        fvars_any(f[2], acc, bound | set(f[1]))
+    elif k in ("imp", "iff", "xor", "nand", "nor"):
+        fvars_any(f[1], acc, bound); fvars_any(f[2], acc, bound)
+    return acc
+
+
+def convert(path, root, sine_opt=None, simp=True):
     entries = fofparse.read(path, root)
     sig = set()
     for _, _, f in entries:
@@ -311,6 +554,9 @@ def convert(path, root, sine_opt=None):
     if sine_opt:
         kept = sine(items, *sine_opt)
         items = [it for i, it in enumerate(items) if i in kept]
+    if simp:
+        gone = unused_definitions(items)
+        items = [it for i, it in enumerate(items) if i not in gone]
     for name, role, f, idx in items:
         neg = role == "conjecture"
         g = ("not", f) if neg else f
@@ -320,26 +566,31 @@ def convert(path, root, sine_opt=None):
         for c in cs:
             cv.clauses.append((c, ("src", sid)))
         sources.append({"name": name, "index": idx, "role": role, "negated": neg, "formula": pf(sa)})
-    out, seen, cert_cl = [], set(), []
-    for lits, src in cv.clauses:
-        if any((not s, a) in lits for s, a in lits):
-            continue                      # tautology
-        key = frozenset(lits)
-        if key in seen:
-            continue
-        seen.add(key)
+    def body(lits):
         lits = sorted(lits, key=lambda l: (pf(l[1]), l[0]))
+        return " | ".join(plit(l) for l in lits) if lits else "$false"
+    base = [(frozenset(lits), src) for lits, src in cv.clauses
+            if not any((not s, a) in lits for s, a in lits)]          # tautologies dropped
+    if simp:
+        kept, units = simplify(base)
+    else:
+        kept, units = [(lits, src, lits, []) for lits, src in base], []
+    out, seen, cert_cl = [], set(), []
+    for lits, src, pre, steps in kept:
+        if any((not s, a) in lits for s, a in lits) or lits in seen:
+            continue                      # tautology or repeated clause
+        seen.add(lits)
         nm = f"c{len(out) + 1}"
         if src[0] == "src":
             role = "negated_conjecture" if sources[src[1]]["negated"] else "axiom"
         else:
             role = "plain"
-        body = " | ".join(plit(l) for l in lits) if lits else "$false"
-        out.append(f"cnf({nm},{role},( {body} )).")
-        cert_cl.append([nm, src[0], src[1]])
+        out.append(f"cnf({nm},{role},( {body(lits)} )).")
+        cert_cl.append([nm, src[0], src[1]] + ([body(pre), steps] if steps else []))
     cert = {"problem": os.path.relpath(path, root), "sources": sources,
             "defs": [{"pred": p, "args": ys, "formula": pf(g)} for p, ys, g in cv.defs],
-            "clauses": cert_cl}
+            "clauses": cert_cl,
+            "units": [[nm, src[0], src[1], body(pre), steps] for nm, src, lits, pre, steps in units]}
     return "\n".join(out) + "\n", cert
 
 
@@ -350,13 +601,14 @@ def main(argv):
     if "--sine" in argv:   # --sine TOL:DEPTH
         t, _, d = argv[argv.index("--sine") + 1].partition(":")
         sine_opt = (float(t), int(d or 1000))
-    rest = [a for i, a in enumerate(argv[1:], 1) if a not in ("--root", "--sine") and argv[i - 1] not in ("--root", "--sine")]
+    rest = [a for i, a in enumerate(argv[1:], 1) if a not in ("--root", "--sine", "--no-simp") and argv[i - 1] not in ("--root", "--sine")]
     out_p, cert_p = rest[0], rest[1]
     import threading
     sys.setrecursionlimit(200000)
     threading.stack_size(1 << 29)
     res = []
-    th = threading.Thread(target=lambda: res.append(convert(path, root, sine_opt)))
+    simp = "--no-simp" not in argv
+    th = threading.Thread(target=lambda: res.append(convert(path, root, sine_opt, simp)))
     th.start(); th.join()
     if not res:
         sys.exit(2)
