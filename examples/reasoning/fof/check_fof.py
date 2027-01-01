@@ -359,7 +359,9 @@ def check(prob, out_p, cert, root):
             raise Bad("definition's bound variables clash: " + d["pred"])
         dmat.append(("or", [("not", ("atom", d["pred"], [("var", a) for a in args])), psi]))
 
-    if "include(" in open(out_p).read():
+    with open(out_p) as fh:
+        has_include = "include(" in fh.read()
+    if has_include:
         raise Bad("the clause file includes another file")
     got = fofparse.read(out_p, os.path.dirname(out_p) or ".")
     clauses = {n: f for n, r, f in got}
@@ -394,7 +396,9 @@ def main(argv):
 
     def run():
         try:
-            n = check(prob, out_p, json.load(open(cert_p)), root)
+            with open(cert_p) as fh:
+                cert = json.load(fh)
+            n = check(prob, out_p, cert, root)
             res.append(f"CHECKED {n} clauses")
         except Bad as e:
             res.append(f"FAILED: {e}")

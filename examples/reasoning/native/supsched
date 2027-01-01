@@ -29,9 +29,11 @@ for slice in "${slices[@]}"; do
   # a slice marked @alt runs on SUP_ALT, another clause form of the same problem (for example after axiom
   # selection); without SUP_ALT the slice is skipped
   run=("${args[@]}"); orig=$opt
+  # (args[0] is the problem file: callers pass it first, as bench/run_fof.sh does)
   if [[ " $opt " == *" @alt "* ]]; then
     [ -n "$SUP_ALT" ] || continue
     opt=$(echo " $opt " | sed 's/ @alt / /'); run=("$SUP_ALT" "${args[@]:1}")
+    carry=()   # carried lemmas cite the primary file's clauses, so they stay out of an @alt slice
   fi
   out=$("$SUP" "${run[@]}" --limit "$t" $opt "${carry[@]}")
   if [ "$CARRY" = 1 ] && [ -s "$CT/h" ]; then sort -u "$LIB" "$CT/h" | head -n "${SUP_CARRY_N:-400}" > "$CT/l2"; mv "$CT/l2" "$LIB"; fi

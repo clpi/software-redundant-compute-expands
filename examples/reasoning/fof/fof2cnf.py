@@ -361,8 +361,10 @@ def main(argv):
     if not res:
         sys.exit(2)
     txt, cert = res[0]
-    open(out_p, "w").write(txt)
-    json.dump(cert, open(cert_p, "w"))
+    with open(out_p, "w") as fh:
+        fh.write(txt)
+    with open(cert_p, "w") as fh:
+        json.dump(cert, fh)
     print(f"% clauses {len(cert['clauses'])} definitions {len(cert['defs'])}")
 
 

@@ -96,6 +96,14 @@ def main():
     kept = {s["name"] for s in json.load(open(sel + ".json"))["sources"]}
     good, note = checks(sel, sel + ".cnf.p", sel + ".json")
     report("sine_selection", r.returncode == 0 and "noise" not in kept and "a1" in kept and good, note)
+    # a selective include covers the formulas of files that file includes: only b2 may come in here
+    open(os.path.join(tmp, "inner.ax"), "w").write("fof(b1, axiom, ~ p).\nfof(b2, axiom, q).\n")
+    open(os.path.join(tmp, "outer.ax"), "w").write("include('inner.ax').\n")
+    inc = os.path.join(tmp, "inc.p")
+    open(inc, "w").write("include('outer.ax', [b2]).\nfof(g, conjecture, q).\n")
+    r = run(os.path.join(FOF, "fof2cnf.py"), inc, "--root", tmp, inc + ".cnf.p", inc + ".json")
+    got = [s["name"] for s in json.load(open(inc + ".json"))["sources"]]
+    report("selection_covers_nested_includes", r.returncode == 0 and "b1" not in got and "b2" in got, str(got))
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
 

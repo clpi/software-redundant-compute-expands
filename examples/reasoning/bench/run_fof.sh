@@ -9,7 +9,7 @@ RS=$(cd "$(dirname "$0")/.." && pwd)
 R=${ROOT:?set ROOT to the TPTP directory}; S=${SUP:-$RS/native/supsched}; O=$2; mkdir -p "$O"; L=${LIMIT:-10}
 # first-order problems have their own schedule (native/sup_fof.schedule), learned on first-order training problems
 [ -z "$SUP_SCHED" ] && [ -r $RS/native/sup_fof.schedule ] && SUP_SCHED=$RS/native/sup_fof.schedule
-one() { p=$1; b=$(echo $p | tr / _); t0=$(date +%s.%N); st=""
+one() { p=$1; b=$(echo "$p" | tr / _); t0=$(date +%s.%N); st=""
   timeout $L python3 $RS/fof/fof2cnf.py $R/$p --root $R $O/$b.cnf.p $O/$b.cert.json > /dev/null 2>&1; rc=$?
   alt=""; if [ $rc = 0 ] && [ "$FOF_SINE" != none ] && grep -q "@alt" "${SUP_SCHED:-$RS/native/sup.schedule}"; then
     timeout $L python3 $RS/fof/fof2cnf.py $R/$p --root $R --sine ${FOF_SINE:-1.2:1000} $O/$b.alt.p $O/$b.alt.json > /dev/null 2>&1 && alt=$O/$b.alt.p; fi
@@ -28,4 +28,4 @@ one() { p=$1; b=$(echo $p | tr / _); t0=$(date +%s.%N); st=""
   fi
   echo "$p ${st:-crash} $sec $ck"; }
 export -f one; export R S O L RS FOF_SINE SUP_SCHED
-cat $1 | xargs -P 4 -I{} bash -c 'one {}'
+cat "$1" | xargs -P 4 -I{} bash -c 'one "{}"'

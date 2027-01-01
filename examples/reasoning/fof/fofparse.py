@@ -146,7 +146,8 @@ def read(path, root, select=None, _seen=None):
                         sel.add(w)
                 p.eat("]")
             p.eat(")"); p.eat(".")
-            out += read(os.path.join(root, fn.strip("'")), root, sel)
+            got = read(os.path.join(root, fn.strip("'")), root)
+            out += got if sel is None else [e for e in got if e[0] in sel]   # a selection covers nested includes too
             continue
         if kw not in ("fof", "cnf"):
             raise SyntaxError("unsupported entry " + kw)
