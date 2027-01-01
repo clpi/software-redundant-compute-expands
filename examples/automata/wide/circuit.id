@@ -1,0 +1,367 @@
+# circuit.id in SPEC Idol: source text to and-inverter graph.
+# Every table is a function: put gives a new function that answers one key and asks the old one otherwise.
+# Work that grows a table runs in continuation-passing form, because a choice between two tables is not yet compiled.
+
+blank seed:i64 probe:i64 = seed - 1
+put:(old:((q:i64) i64)) (key:i64) (value:i64) (probe:i64) i64 = (probe == key):bool.elim (old probe),value
+
+# literal = 2 * node + complement; node 0 is constant false
+flip a:i64 = a + 1 - 2 * (a % 2)
+low a:i64 b:i64 = (a < b):bool.elim b,a
+high a:i64 b:i64 = (a < b):bool.elim a,b
+
+# heap layout: key 1 node count, key 2 next value, key 3 next frame
+# node n: 1099511627776 + 4 n + field (0 kind, 1 left, 2 right); kind 1 input, 2 and
+# hashed pair (a, b): 1125899906842624 + a * 16777216 + b
+node n:i64 f:i64 = 1099511627776 + 4 * n + f
+pairing a:i64 b:i64 = 1125899906842624 + a * 16777216 + b
+
+fresh:(h:((q:i64) i64)) (kind:i64) (a:i64) (b:i64) ((q:i64) i64) = put (put (put (put h 1 (h 1 + 1)) (node (h 1 + 1) 0) kind) (node (h 1 + 1) 1) a) (node (h 1 + 1) 2) b
+hashed:(h:((q:i64) i64)) (a:i64) (b:i64) ((q:i64) i64) = put (fresh h 2 a b) (pairing a b) (h 1 + 1)
+
+input:(h:((q:i64) i64)) (p:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = k (fresh h 1 p b) (2 * (h 1 + 1))
+
+trivial a:i64 b:i64 = (a == 0 or a == flip b or a == 1 or a == b):bool.elim 0,1
+settle a:i64 b:i64 = (a == 1):bool.elim ((a == b):bool.elim 0,a),b
+conjoin:(h:((q:i64) i64)) (x:i64) (y:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = sorted h (low x y) (high x y) k
+sorted:(h:((q:i64) i64)) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (trivial a b == 1):bool.elim (consult h a b (h (pairing a b)) k),(k h (settle a b))
+consult:(h:((q:i64) i64)) (a:i64) (b:i64) (m:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (m < 0):bool.elim (k h (2 * m)),(k (hashed h a b) (2 * (h 1 + 1)))
+
+negated:(k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = k h (flip r)
+disjoin:(h:((q:i64) i64)) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = conjoin h (flip a) (flip b) (negated k)
+
+differ:(h:((q:i64) i64)) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = conjoin h a (flip b) (halfway a b k)
+halfway:(a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = conjoin h (flip a) b (joined r k)
+joined:(r:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (s:i64) i64 = disjoin h r s k
+
+choose:(h:((q:i64) i64)) (s:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (a == b):bool.elim (conjoin h s a (otherwise s b k)),(k h a)
+otherwise:(s:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = conjoin h (flip s) b (joined r k)
+
+# values: 17592186044416 + 128 v + field; field 0 kind (1 int, 2 word, 3 bool, 4 table, 5 nil),
+# field 1 number, literal or table count; word bits in fields 2 to 65; table lowest key 2, highest 3, all numbers 4
+slot v:i64 f:i64 = 17592186044416 + 128 * v + f
+power i:i64 = (i < 1):bool.elim (2 * power (i - 1)),1
+bit x:i64 i:i64 = (i == 63):bool.elim ((x // power i) % 2),((x < 0):bool.elim 0,1)
+literal:(h:((q:i64) i64)) (v:i64) (i:i64) i64 = (h (slot v 0) == 2):bool.elim ((h (slot v 0) == 3):bool.elim (bit (h (slot v 1)) i),((i == 0):bool.elim 0,(h (slot v 1)))),(h (slot v (2 + i)))
+tag:(h:((q:i64) i64)) (v:i64) i64 = h (slot v 0)
+number:(h:((q:i64) i64)) (v:i64) i64 = h (slot v 1)
+place:(h:((q:i64) i64)) (w:i64) (i:i64) (r:i64) ((q:i64) i64) = put h (slot w (2 + i)) r
+
+allocate:(h:((q:i64) i64)) (kind:i64) (payload:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = k (put (put (put h 2 (h 2 + 1)) (slot (h 2) 0) kind) (slot (h 2) 1) payload) (h 2)
+
+refuse code:i64 =
+    ("REFUSE " .. (code:to str)):print
+    2
+
+# bitwise: operator 1 and, 2 or, 3 xor
+combine:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (operator == 1):bool.elim ((operator == 2):bool.elim (differ h a b k),(disjoin h a b k)),(conjoin h a b k)
+bitwise:(h:((q:i64) i64)) (operator:i64) (x:i64) (y:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = allocate h 2 0 (commence operator x y k)
+commence:(operator:i64) (x:i64) (y:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (w:i64) i64 = sweep h operator x y w 0 k
+sweep:(h:((q:i64) i64)) (operator:i64) (x:i64) (y:i64) (w:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 64):bool.elim (combine h operator (literal h x i) (literal h y i) (advance operator x y w i k)),(k h w)
+advance:(operator:i64) (x:i64) (y:i64) (w:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = sweep (place h w i r) operator x y w (i + 1) k
+
+# bit moves: kind 0 not, 1 shift left, 2 logical right, 3 arithmetic right, by amt
+moved:(h:((q:i64) i64)) (x:i64) (i:i64) (mode:i64) (amount:i64) i64 = (mode == 0):bool.elim ((mode == 1):bool.elim ((i + amount < 64):bool.elim ((mode == 2):bool.elim (literal h x 63),0),(literal h x (i + amount))),((i < amount):bool.elim (literal h x (i - amount)),0)),(flip (literal h x i))
+move:(h:((q:i64) i64)) (x:i64) (mode:i64) (amount:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = allocate h 2 0 (relocate x mode amount k)
+relocate:(x:i64) (mode:i64) (amount:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (w:i64) i64 = shuffle h x mode amount w 0 k
+shuffle:(h:((q:i64) i64)) (x:i64) (mode:i64) (amount:i64) (w:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 64):bool.elim (shuffle (place h w i (moved h x i mode amount)) x mode amount w (i + 1) k),(k h w)
+
+# x + (y or not y) + carry in
+invert negate:i64 a:i64 = (negate == 1):bool.elim a,(flip a)
+add:(h:((q:i64) i64)) (x:i64) (y:i64) (negate:i64) (incoming:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = allocate h 2 0 (begin x y negate incoming k)
+begin:(x:i64) (y:i64) (negate:i64) (incoming:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (w:i64) i64 = ripple h x y negate w 0 incoming k
+ripple:(h:((q:i64) i64)) (x:i64) (y:i64) (negate:i64) (w:i64) (i:i64) (c:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 64):bool.elim (differ h (literal h x i) (invert negate (literal h y i)) (partial x y negate w i c k)),(k h w)
+partial:(x:i64) (y:i64) (negate:i64) (w:i64) (i:i64) (c:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (t:i64) i64 = differ h t c (generate x y negate w i c t k)
+generate:(x:i64) (y:i64) (negate:i64) (w:i64) (i:i64) (c:i64) (t:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (s:i64) i64 = conjoin (place h w i s) (literal h x i) (invert negate (literal h y i)) (propagate w i c t x y negate k)
+propagate:(w:i64) (i:i64) (c:i64) (t:i64) (x:i64) (y:i64) (negate:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (u:i64) i64 = conjoin h t c (merge w i u x y negate k)
+merge:(w:i64) (i:i64) (u:i64) (x:i64) (y:i64) (negate:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = disjoin h u v (onward x y negate w i k)
+onward:(x:i64) (y:i64) (negate:i64) (w:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (c:i64) i64 = ripple h x y negate w (i + 1) c k
+
+# shift-and-add product; value 1 is the number 0
+multiply:(h:((q:i64) i64)) (x:i64) (y:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = accumulate h x y 1 0 k
+accumulate:(h:((q:i64) i64)) (x:i64) (y:i64) (total:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 64):bool.elim ((literal h y i == 0):bool.elim (allocate h 2 0 (piece x y total i k)),(accumulate h x y total (i + 1) k)),(k h total)
+piece:(x:i64) (y:i64) (total:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (p:i64) i64 = fill h x y p i 0 (tally x y total i k)
+fill:(h:((q:i64) i64)) (x:i64) (y:i64) (p:i64) (i:i64) (j:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (j == 64):bool.elim ((j < i):bool.elim (conjoin h (literal h y i) (literal h x (j - i)) (deposit x y p i j k)),(fill (place h p j 0) x y p i (j + 1) k)),(k h p)
+deposit:(x:i64) (y:i64) (p:i64) (i:i64) (j:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = fill (place h p j r) x y p i (j + 1) k
+tally:(x:i64) (y:i64) (total:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (p:i64) i64 = add h total p 0 0 (proceed x y i k)
+proceed:(x:i64) (y:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (total:i64) i64 = accumulate h x y total (i + 1) k
+
+select:(h:((q:i64) i64)) (s:i64) (x:i64) (y:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = allocate h 2 0 (prepare s x y k)
+prepare:(s:i64) (x:i64) (y:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (w:i64) i64 = traverse h s x y w 0 k
+traverse:(h:((q:i64) i64)) (s:i64) (x:i64) (y:i64) (w:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 64):bool.elim (choose h s (literal h x i) (literal h y i) (step s x y w i k)),(k h w)
+step:(s:i64) (x:i64) (y:i64) (w:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = traverse (place h w i r) s x y w (i + 1) k
+
+# barrel shift on the low 6 bits of amt
+shift:(h:((q:i64) i64)) (x:i64) (amount:i64) (mode:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = barrel h x amount mode 0 k
+barrel:(h:((q:i64) i64)) (x:i64) (amount:i64) (mode:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 6):bool.elim (move h x mode (power i) (stage x amount mode i k)),(k h x)
+stage:(x:i64) (amount:i64) (mode:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (t:i64) i64 = select h (literal h amount i) t x (rotate amount mode i k)
+rotate:(amount:i64) (mode:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (x:i64) i64 = barrel h x amount mode (i + 1) k
+
+# equality and unsigned or signed less-than, as one literal
+equal:(h:((q:i64) i64)) (x:i64) (y:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = scan h x y 0 0 k
+scan:(h:((q:i64) i64)) (x:i64) (y:i64) (d:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 64):bool.elim (differ h (literal h x i) (literal h y i) (gather x y d i k)),(k h (flip d))
+gather:(x:i64) (y:i64) (d:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (e:i64) i64 = disjoin h d e (further x y i k)
+further:(x:i64) (y:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (d:i64) i64 = scan h x y d (i + 1) k
+
+sign:(h:((q:i64) i64)) (x:i64) (i:i64) (signed:i64) i64 = (i == 63 and signed == 1):bool.elim (literal h x i),(flip (literal h x i))
+less:(h:((q:i64) i64)) (x:i64) (y:i64) (signed:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = descend h x y signed 0 0 k
+descend:(h:((q:i64) i64)) (x:i64) (y:i64) (signed:i64) (below:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (i == 64):bool.elim (conjoin h (flip (sign h x i signed)) (sign h y i signed) (contrast x y signed below i k)),(k h below)
+contrast:(x:i64) (y:i64) (signed:i64) (below:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (a:i64) i64 = differ h (sign h x i signed) (sign h y i signed) (retain x y signed below i a k)
+retain:(x:i64) (y:i64) (signed:i64) (below:i64) (i:i64) (a:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (e:i64) i64 = conjoin h (flip e) below (fuse x y signed i a k)
+fuse:(x:i64) (y:i64) (signed:i64) (i:i64) (a:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (b:i64) i64 = disjoin h a b (forward x y signed i k)
+forward:(x:i64) (y:i64) (signed:i64) (i:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (below:i64) i64 = descend h x y signed below (i + 1) k
+
+# a word's 64 literals read as a number, when every literal is constant
+numeral:(h:((q:i64) i64)) (w:i64) (i:i64) (total:i64) i64 = (i == 64):bool.elim (numeral h w (i + 1) (total + (literal h w i) * ((i == 63):bool.elim (power i),(0 - 9223372036854775807 - 1)))),total
+
+# ---- lexer: source text into a program table ----
+# key 0 token count, key 1 line count; token j: 1099511627776 + 4 j + field (0 kind: 1 number, 2 name, 3 operator; 1 value)
+# line l: 2199023255552 + 4 l + field (0 first token, 1 last token, 2 indent)
+token j:i64 f:i64 = 1099511627776 + 4 * j + f
+row l:i64 f:i64 = 2199023255552 + 4 * l + f
+
+digit c:i64 = (c < 48 or c > 57):bool.elim 1,0
+letter c:i64 = ((c > 96 and c < 123) or c == 95):bool.elim 0,1
+hexadecimal c:i64 = ((digit c == 1) or (c > 96 and c < 103)):bool.elim 0,1
+cipher c:i64 = (digit c == 1):bool.elim ((c == 95):bool.elim (c - 96),37),(c - 21)
+
+character:(s:str) (i:i64) i64 = (i > s:len):bool.elim (s:byte i),0
+spaces:(s:str) (i:i64) i64 = (character s i == 32):bool.elim i,(spaces s (i + 1))
+terminus:(s:str) (i:i64) i64 = (character s i == 10 or i > s:len):bool.elim (terminus s (i + 1)),i
+decimal:(s:str) (i:i64) (v:i64) i64 = (digit (character s i) == 1):bool.elim v,(decimal s (i + 1) (v * 10 + character s i - 48))
+digits:(s:str) (i:i64) i64 = (digit (character s i) == 1):bool.elim i,(digits s (i + 1))
+nibble c:i64 = (digit c == 1):bool.elim (c - 87),(c - 48)
+hex:(s:str) (i:i64) (v:i64) i64 = (hexadecimal (character s i) == 1):bool.elim v,(hex s (i + 1) (v * 16 + nibble (character s i)))
+tail:(s:str) (i:i64) i64 = (hexadecimal (character s i) == 1):bool.elim i,(tail s (i + 1))
+prefixed:(s:str) (i:i64) i64 = (character s i == 48 and character s (i + 1) == 120):bool.elim 0,1
+alphanumeric c:i64 = (letter c == 1 or digit c == 1):bool.elim 0,1
+extent:(s:str) (i:i64) i64 = (alphanumeric (character s i) == 1):bool.elim i,(extent s (i + 1))
+identity:(s:str) (i:i64) (j:i64) (scale:i64) (v:i64) i64 = (i < j):bool.elim v,(identity s (i + 1) j (scale * 38) (v + scale * cipher (character s i)))
+
+# two-character operators: // 1001, << 1002, >> 1003, == 1004, != 1005, <= 1006, >= 1007
+digraph a:i64 b:i64 = (a == 47 and b == 47):bool.elim ((a == 60 and b == 60):bool.elim ((a == 62 and b == 62):bool.elim ((a == 61 and b == 61):bool.elim ((a == 33 and b == 61):bool.elim ((a == 60 and b == 61):bool.elim ((a == 62 and b == 61):bool.elim 0,1007),1006),1005),1004),1003),1002),1001
+
+append:(p:((q:i64) i64)) (kind:i64) (value:i64) ((q:i64) i64) = put (put (put p 0 (p 0 + 1)) (token (p 0 + 1) 0) kind) (token (p 0 + 1) 1) value
+open:(p:((q:i64) i64)) (indent:i64) ((q:i64) i64) = put (put (put p 1 (p 1 + 1)) (row (p 1 + 1) 0) (p 0 + 1)) (row (p 1 + 1) 2) indent
+close:(p:((q:i64) i64)) ((q:i64) i64) = put p (row (p 1) 1) (p 0)
+
+lex:(s:str) (i:i64) (p:((q:i64) i64)) (k:((p:((q:i64) i64)) i64)) i64 = indentation s i (spaces s i) p k
+indentation:(s:str) (i:i64) (j:i64) (p:((q:i64) i64)) (k:((p:((q:i64) i64)) i64)) i64 = (j > s:len):bool.elim ((character s j == 10 or character s j == 35):bool.elim (tokenize s j (open p (j - i)) k),(lex s (terminus s j + 1) p k)),(k p)
+tokenize:(s:str) (i:i64) (p:((q:i64) i64)) (k:((p:((q:i64) i64)) i64)) i64 = (i > s:len):bool.elim (classify s i (character s i) p k),(k (close p))
+classify:(s:str) (i:i64) (c:i64) (p:((q:i64) i64)) (k:((p:((q:i64) i64)) i64)) i64 = (c == 32):bool.elim ((c == 10):bool.elim ((digit c == 1):bool.elim ((letter c == 1):bool.elim (symbol s i (digraph c (character s (i + 1))) p k),(naming s i (extent s i) p k)),(numeric s i p k)),(lex s (i + 1) (close p) k)),(tokenize s (i + 1) p k)
+numeric:(s:str) (i:i64) (p:((q:i64) i64)) (k:((p:((q:i64) i64)) i64)) i64 = (prefixed s i == 1):bool.elim (tokenize s (digits s i) (append p 1 (decimal s i 0)) k),(tokenize s (tail s (i + 2)) (append p 1 (hex s (i + 2) 0)) k)
+naming:(s:str) (i:i64) (j:i64) (p:((q:i64) i64)) (k:((p:((q:i64) i64)) i64)) i64 = (j - i > 12):bool.elim (tokenize s j (append p 2 (identity s i j 1 0)) k),(refuse 1)
+symbol:(s:str) (i:i64) (twin:i64) (p:((q:i64) i64)) (k:((p:((q:i64) i64)) i64)) i64 = (twin == 0):bool.elim (tokenize s (i + 2) (append p 3 twin) k),(tokenize s (i + 1) (append p 3 (character s i)) k)
+
+# the id of a name spelled in this program
+word:(s:str) i64 = identity s 1 (s:len + 1) 1 0
+
+# ---- concrete bit operations on numbers ----
+assemble:(x:i64) (y:i64) (operator:i64) (i:i64) (total:i64) i64 = (i == 64):bool.elim (assemble x y operator (i + 1) (total + (truth (bit x i) (bit y i) operator) * ((i == 63):bool.elim (power i),(0 - 9223372036854775807 - 1)))),total
+truth a:i64 b:i64 operator:i64 = (operator == 1):bool.elim ((operator == 2):bool.elim ((a + b) % 2),((a + b > 0):bool.elim 0,1)),(a * b)
+concrete x:i64 y:i64 operator:i64 = assemble x y operator 0 0
+shifted:(x:i64) (mode:i64) (amount:i64) (i:i64) (total:i64) i64 = (i == 64):bool.elim (shifted x mode amount (i + 1) (total + (displaced x mode amount i) * ((i == 63):bool.elim (power i),(0 - 9223372036854775807 - 1)))),total
+displaced x:i64 mode:i64 amount:i64 i:i64 = (mode == 1):bool.elim ((i + amount < 64):bool.elim 0,(bit x (i + amount))),((i < amount):bool.elim (bit x (i - amount)),0)
+displace x:i64 mode:i64 amount:i64 = shifted x mode amount 0 0
+logarithm:(b:i64) (k:i64) i64 = (b < 1):bool.elim ((power k < b):bool.elim ((power k == b):bool.elim (0 - 1),k),(logarithm b (k + 1))),(0 - 1)
+
+# ---- tables: entry of table v at index n; value fields 1 count, 2 lowest, 3 highest, 4 all numbers ----
+entry v:i64 n:i64 = 4503599627370496 + 1048576 * v + n + 524288
+table:(h:((q:i64) i64)) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = allocate h 4 0 (initialize k)
+initialize:(k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = k (put h (slot v 4) 1) v
+store:(h:((q:i64) i64)) (t:i64) (n:i64) (v:i64) ((q:i64) i64) = put (put (put (put (put h (slot t 1) (h (slot t 1) + ((h (entry t n) < 0):bool.elim 0,1))) (slot t 2) ((h (slot t 1) == 0 or n < h (slot t 2)):bool.elim (h (slot t 2)),n)) (slot t 3) ((h (slot t 1) == 0 or n > h (slot t 3)):bool.elim (h (slot t 3)),n)) (slot t 4) ((tag h v == 1):bool.elim 0,(h (slot t 4)))) (entry t n) v
+
+# a symbolic read of a table of numbers with contiguous keys: a mux tree on (index - lowest key)
+retrieve:(h:((q:i64) i64)) (t:i64) (position:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (h (slot t 1) > 0 and h (slot t 4) == 1 and h (slot t 1) == h (slot t 3) - h (slot t 2) + 1):bool.elim (refuse 4),(allocate h 1 (h (slot t 2)) (rebase t position k))
+rebase:(t:i64) (position:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (lower:i64) i64 = add h position lower 1 1 (reserve t k)
+reserve:(t:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (offset:i64) i64 = allocate h 2 0 (spread t offset k)
+spread:(t:i64) (offset:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (w:i64) i64 = bits h t offset w 0 k
+span:(n:i64) (s:i64) i64 = (s < n):bool.elim s,(span n (2 * s))
+bits:(h:((q:i64) i64)) (t:i64) (offset:i64) (w:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (b == 64):bool.elim (tree h t offset b 0 (span (h (slot t 1)) 1) (setting t offset w b k)),(k h w)
+setting:(t:i64) (offset:i64) (w:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = bits (place h w b r) t offset w (b + 1) k
+element:(h:((q:i64) i64)) (t:i64) (j:i64) (b:i64) i64 = bit (number h (h (entry t (low (h (slot t 2) + j) (h (slot t 3)))))) b
+tree:(h:((q:i64) i64)) (t:i64) (offset:i64) (b:i64) (base:i64) (size:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (size == 1):bool.elim (tree h t offset b base (size // 2) (climb t offset b base size k)),(k h (element h t base b))
+climb:(t:i64) (offset:i64) (b:i64) (base:i64) (size:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (r:i64) i64 = tree h t offset b (base + size // 2) (size // 2) (join offset size r k)
+join:(offset:i64) (size:i64) (r:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (s:i64) i64 = choose h (literal h offset (logarithm (size // 2) 0)) s r k
+
+# ---- one operator on two values ----
+# comparisons
+order operator:i64 x:i64 y:i64 = (operator == 1004):bool.elim ((operator == 1005):bool.elim ((operator == 60):bool.elim ((operator == 1006):bool.elim ((operator == 62):bool.elim ((x < y):bool.elim 1,0),((x > y):bool.elim 0,1)),((x > y):bool.elim 1,0)),((x < y):bool.elim 0,1)),((x == y):bool.elim 1,0)),((x == y):bool.elim 0,1)
+relational operator:i64 = (operator == 60 or operator == 62 or operator == 1004 or operator == 1005 or operator == 1006 or operator == 1007):bool.elim 0,1
+boolean:(k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (l:i64) i64 = allocate h 3 l k
+negation:(k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (l:i64) i64 = allocate h 3 (flip l) k
+compare:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (tag h a == 1 and tag h b == 1):bool.elim (wordwise h operator a b k),(allocate h 3 (order operator (number h a) (number h b)) k)
+wordwise:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (operator == 1004):bool.elim ((operator == 1005):bool.elim ((operator == 60):bool.elim ((operator == 1006):bool.elim ((operator == 62):bool.elim (less h a b 1 (negation k)),(less h b a 1 (boolean k))),(less h b a 1 (negation k))),(less h a b 1 (boolean k))),(equal h a b (negation k))),(equal h a b (boolean k))
+
+# arithmetic and bitwise
+arithmetic operator:i64 x:i64 y:i64 = (operator == 43):bool.elim ((operator == 45):bool.elim ((operator == 42):bool.elim ((operator == 1001):bool.elim ((operator == 37):bool.elim ((operator == 1002):bool.elim ((operator == 1003):bool.elim ((operator == 38):bool.elim ((operator == 124):bool.elim (concrete x y 3),(concrete x y 2)),(concrete x y 1)),(displace x 2 (y % 64))),(displace x 1 (y % 64))),(x % y)),(x // y)),(x * y)),(x - y)),(x + y)
+operate:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (tag h a == 1 and tag h b == 1):bool.elim (evaluate h operator a b k),(((operator == 1001 or operator == 37) and number h b == 0):bool.elim (allocate h 1 (arithmetic operator (number h a) (number h b)) k),(refuse 7))
+evaluate:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (operator == 1001 or operator == 37):bool.elim (slide h operator a b k),(divide h operator a b (logarithm ((tag h b == 1):bool.elim 0,(number h b)) 0) k)
+divide:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (s:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (s < 0):bool.elim ((operator == 1001):bool.elim (allocate h 1 (power s - 1) (masked a k)),(move h a 3 s k)),(refuse 8)
+masked:(a:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (m:i64) i64 = bitwise h 1 a m k
+slide:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = ((operator == 1002 or operator == 1003) and tag h b == 1):bool.elim (remainder h operator a b k),(move h a ((operator == 1002):bool.elim 2,1) (number h b % 64) k)
+remainder:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (operator == 43):bool.elim ((operator == 45):bool.elim ((operator == 42):bool.elim ((operator == 1002):bool.elim ((operator == 1003):bool.elim ((operator == 38):bool.elim ((operator == 124):bool.elim ((operator == 126):bool.elim (refuse 9),(bitwise h 3 a b k)),(bitwise h 2 a b k)),(bitwise h 1 a b k)),(shift h a b 2 k)),(shift h a b 1 k)),(multiply h a b k)),(add h a b 1 1 k)),(add h a b 0 0 k)
+
+# a value as one literal, and the choice between two values under a literal
+condition:(h:((q:i64) i64)) (v:i64) i64 = (tag h v == 3):bool.elim (0 - 1),(number h v)
+logic:(h:((q:i64) i64)) (conjunctive:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (condition h a < 0 or condition h b < 0):bool.elim ((conjunctive == 1):bool.elim (disjoin h (condition h a) (condition h b) (boolean k)),(conjoin h (condition h a) (condition h b) (boolean k))),(refuse 10)
+pick:(h:((q:i64) i64)) (c:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (c == 1):bool.elim ((c == 0):bool.elim (kinds h c a b k),(k h b)),(k h a)
+kinds:(h:((q:i64) i64)) (c:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (tag h a == 4 or tag h b == 4):bool.elim ((tag h a == 3 or tag h b == 3):bool.elim ((tag h a == 1 and tag h b == 1 and number h a == number h b):bool.elim ((tag h a == 5 or tag h b == 5):bool.elim (select h c a b k),(refuse 6)),(k h a)),((condition h a < 0 or condition h b < 0):bool.elim (choose h c (condition h a) (condition h b) (boolean k)),(refuse 10))),((a == b):bool.elim (refuse 5),(k h a))
+
+# ---- reading the program table ----
+category:(p:((q:i64) i64)) (j:i64) i64 = p (token j 0)
+content:(p:((q:i64) i64)) (j:i64) i64 = p (token j 1)
+punctuation:(p:((q:i64) i64)) (j:i64) (c:i64) i64 = (category p j == 3 and content p j == c):bool.elim 0,1
+spelled:(p:((q:i64) i64)) (j:i64) (s:str) i64 = (category p j == 2 and content p j == word s):bool.elim 0,1
+first:(p:((q:i64) i64)) (l:i64) i64 = p (row l 0)
+last:(p:((q:i64) i64)) (l:i64) i64 = p (row l 1)
+margin:(p:((q:i64) i64)) (l:i64) i64 = p (row l 2)
+function f:i64 field:i64 = 3298534883328 + 64 * f + field
+resolve:(p:((q:i64) i64)) (name:i64) i64 = p (0 - 2 * name - 10)
+shared name:i64 = 0 - 2 * name - 10
+
+# binding strength, as Python's with binary ~ as exclusive or
+strength operator:i64 = (operator == 124):bool.elim ((operator == 126):bool.elim ((operator == 38):bool.elim ((operator == 1002 or operator == 1003):bool.elim ((operator == 43 or operator == 45):bool.elim ((operator == 42 or operator == 1001 or operator == 37):bool.elim ((relational operator == 1):bool.elim 0,4),10),9),8),7),6),5
+precedence:(p:((q:i64) i64)) (j:i64) (end:i64) i64 = (j > end):bool.elim ((category p j == 3):bool.elim ((spelled p j "or" == 1):bool.elim ((spelled p j "and" == 1):bool.elim 0,2),1),(strength (content p j))),0
+# the operator code: and 2, or 1 as names; symbols by code
+operation:(p:((q:i64) i64)) (j:i64) i64 = (category p j == 3):bool.elim ((spelled p j "and" == 1):bool.elim 1,2),(content p j)
+
+# ---- expressions: value handle and the next token ----
+expression:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (i:i64) (end:i64) (floor:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = primary h p e i end (infix p e end floor k)
+infix:(p:((q:i64) i64)) (e:((q:i64) i64)) (end:i64) (floor:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (precedence p j end == 0 or precedence p j end < floor):bool.elim (expression h p e (j + 1) end (precedence p j end + 1) (operand p e end floor (operation p j) v k)),(k h v j)
+operand:(p:((q:i64) i64)) (e:((q:i64) i64)) (end:i64) (floor:i64) (operator:i64) (a:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (b:i64) (j:i64) i64 = apply h operator a b (resumed p e end floor j k)
+resumed:(p:((q:i64) i64)) (e:((q:i64) i64)) (end:i64) (floor:i64) (j:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = infix p e end floor k h v j
+apply:(h:((q:i64) i64)) (operator:i64) (a:i64) (b:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (operator == 1 or operator == 2):bool.elim ((relational operator == 1):bool.elim (operate h operator a b k),(compare h operator a b k)),(logic h (operator - 1) a b k)
+
+landed:(j:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = k h v j
+primary:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (i:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = (category p i == 1):bool.elim ((category p i == 2):bool.elim (glyph h p e i end k),(named h p e i end k)),(allocate h 1 (content p i) (landed (i + 1) k))
+glyph:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (i:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = (content p i == 40):bool.elim ((content p i == 45):bool.elim ((content p i == 126):bool.elim ((content p i == 123 and punctuation p (i + 1) 125 == 1):bool.elim (refuse 11),(table h (landed (i + 2) k))),(expression h p e (i + 1) end 11 (unary 0 k))),(expression h p e (i + 1) end 11 (unary 1 k))),(expression h p e (i + 1) end 1 (closing p e end k))
+closing:(p:((q:i64) i64)) (e:((q:i64) i64)) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (punctuation p j 41 == 1):bool.elim (refuse 12),(postfix h p e v (j + 1) end k)
+# unary: 0 bitwise not, 1 negation, 2 logical not
+unary:(mode:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (mode == 2):bool.elim ((tag h v == 1):bool.elim ((mode == 1):bool.elim (move h v 0 0 (landed j k)),(add h 1 v 1 1 (landed j k))),(allocate h 1 ((mode == 1):bool.elim (0 - 1 - number h v),(0 - number h v)) (landed j k))),((condition h v < 0):bool.elim (allocate h 3 (flip (condition h v)) (landed j k)),(refuse 10))
+
+named:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (i:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = (spelled p i "not" == 1):bool.elim ((punctuation p (i + 1) 40 == 1):bool.elim (postfix h p e (lookup h e (content p i)) (i + 1) end k),(call h p e (resolve p (content p i)) (i + 2) end k)),(expression h p e (i + 1) end 3 (unary 2 k))
+lookup:(h:((q:i64) i64)) (e:((q:i64) i64)) (name:i64) i64 = (e name < 0):bool.elim (e name),(h (shared name))
+postfix:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (v:i64) (i:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = (v < 0):bool.elim ((punctuation p i 91 == 1):bool.elim (k h v i),(expression h p e (i + 1) end 1 (index p e v end k))),(constant h p e i end k)
+constant:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (i:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = (spelled p (i - 1) "true" == 1):bool.elim ((spelled p (i - 1) "false" == 1):bool.elim ((spelled p (i - 1) "nil" == 1):bool.elim (refuse 3),(allocate h 5 0 (landed i k))),(allocate h 3 0 (landed i k))),(allocate h 3 1 (landed i k))
+index:(p:((q:i64) i64)) (e:((q:i64) i64)) (t:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (n:i64) (j:i64) i64 = (punctuation p j 93 == 1 and tag h t == 4):bool.elim (refuse 13),((tag h n == 1):bool.elim (retrieve h t n (subscripted p e (j + 1) end k)),((h (entry t (number h n)) < 0):bool.elim (postfix h p e (h (entry t (number h n))) (j + 1) end k),(refuse 14)))
+subscripted:(p:((q:i64) i64)) (e:((q:i64) i64)) (j:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = postfix h p e v j end k
+
+# a call: arguments bind the callee's parameters in a fresh environment
+call:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (f:i64) (i:i64) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = (f < 0):bool.elim ((punctuation p i 41 == 1):bool.elim (expression h p e i end 1 (argument p e f 0 (blank 0) end k)),(invoke h p f 0 (blank 0) (i + 1) k)),(refuse 15)
+argument:(p:((q:i64) i64)) (e:((q:i64) i64)) (f:i64) (m:i64) (a:((q:i64) i64)) (end:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (punctuation p j 44 == 1):bool.elim ((punctuation p j 41 == 1):bool.elim (refuse 16),(invoke h p f (m + 1) (put a (p (function f (4 + m))) v) (j + 1) k)),(expression h p e (j + 1) end 1 (argument p e f (m + 1) (put a (p (function f (4 + m))) v) end k))
+invoke:(h:((q:i64) i64)) (p:((q:i64) i64)) (f:i64) (n:i64) (a:((q:i64) i64)) (j:i64) (k:((g:((q:i64) i64)) (v:i64) (j:i64) i64)) i64 = (n == p (function f 1)):bool.elim (refuse 17),(enter h p f a (landed j k))
+
+# run the body with a fresh return frame, then fold its returns, last first
+frame r:i64 m:i64 = 5629499534213120 + 65536 * r + m
+enter:(h:((q:i64) i64)) (p:((q:i64) i64)) (f:i64) (a:((q:i64) i64)) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = run (put (put h 3 (h 3 + 1)) (frame (h 3 + 1) 0) 0) p a 1 (p (function f 2)) (p (function f 3)) (h 3 + 1) 1 (leave (h 3 + 1) k)
+leave:(r:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64 = (h (frame r 0) == 0):bool.elim (fold h r (h (frame r 0) - 1) (h (frame r (2 * h (frame r 0) + 1))) k),(allocate h 5 0 k)
+fold:(h:((q:i64) i64)) (r:i64) (m:i64) (out:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (m < 1):bool.elim (pick h (h (frame r (2 * m))) (h (frame r (2 * m + 1))) out (folded r m k)),(k h out)
+folded:(r:i64) (m:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = fold h r (m - 1) v k
+yield:(h:((q:i64) i64)) (r:i64) (c:i64) (v:i64) ((q:i64) i64) = put (put (put h (frame r 0) (h (frame r 0) + 1)) (frame r (2 * h (frame r 0) + 2)) c) (frame r (2 * h (frame r 0) + 3)) v
+
+# ---- statements: the lines lo..hi of one block, under path literal c ----
+block:(p:((q:i64) i64)) (l:i64) (upper:i64) (j:i64) i64 = (j < upper and margin p (j + 1) > margin p l):bool.elim j,(block p l upper (j + 1))
+assignment:(p:((q:i64) i64)) (j:i64) (end:i64) (depth:i64) i64 = (j > end):bool.elim ((punctuation p j 61 == 1 and depth == 0):bool.elim (assignment p (j + 1) end (depth + ((punctuation p j 40 == 1 or punctuation p j 91 == 1):bool.elim 0,1) - ((punctuation p j 41 == 1 or punctuation p j 93 == 1):bool.elim 0,1))),j),0
+
+run:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (lower:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) i64 = (lower > upper or c == 0):bool.elim (statement h p e c lower upper r final k),(k h e c)
+statement:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) i64 = (spelled p (first p l) "while" == 1):bool.elim ((spelled p (first p l) "if" == 1):bool.elim ((spelled p (first p l) "return" == 1):bool.elim (simple h p e c l upper r final (assignment p (first p l) (last p l) 0) k),(returning h p e c l upper r k)),(branch h p e c l upper r final k)),(cycle h p e c l upper r final k)
+
+# return: record (path, value) and stop this block
+returning:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) i64 = (first p l == last p l):bool.elim (expression h p e (first p l + 1) (last p l) 1 (returned e c r k)),(allocate h 5 0 (empty e c r k))
+returned:(e:((q:i64) i64)) (c:i64) (r:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = k (yield h r c v) e 0
+empty:(e:((q:i64) i64)) (c:i64) (r:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = k (yield h r c v) e 0
+
+# while: the condition must be a constant literal
+cycle:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) i64 = expression h p e (first p l + 1) (last p l) 1 (test p e c l upper r final k)
+test:(p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (condition h v == 1):bool.elim ((condition h v == 0):bool.elim (refuse 18),(run h p e c (block p l upper l + 1) upper r final k)),(run h p e c (l + 1) (block p l upper l) r 0 (looped p l upper r final k))
+looped:(p:((q:i64) i64)) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64 = (c == 0):bool.elim (cycle h p e c l upper r final k),(k h e 0)
+
+# if, with an optional else: run the block under c and the condition, the rest under c and its negation
+alternative:(p:((q:i64) i64)) (l:i64) (upper:i64) i64 = (block p l upper l < upper and spelled p (first p (block p l upper l + 1)) "else" == 1):bool.elim 0,1
+branch:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) i64 = expression h p e (first p l + 1) (last p l) 1 (decide p e c l upper r final k)
+chain:(p:((q:i64) i64)) (l:i64) (upper:i64) i64 = (alternative p l upper == 1):bool.elim (block p l upper l),(block p (block p l upper l + 1) upper (block p l upper l + 1))
+decide:(p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (condition h v < 0):bool.elim (conjoin h c (condition h v) (consequent p e c l upper r final ((final == 1 and chain p l upper == upper):bool.elim 0,1) (condition h v) k)),(refuse 10)
+consequent:(p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (ending:i64) (predicate:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (inside:i64) i64 = run h p e inside (l + 1) (block p l upper l) r ending (finished p c l upper r final ending predicate k)
+finished:(p:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (ending:i64) (predicate:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (e:((q:i64) i64)) (running:i64) i64 = conjoin h c (flip predicate) (residue p e l upper r final ending running k)
+residue:(p:((q:i64) i64)) (e:((q:i64) i64)) (l:i64) (upper:i64) (r:i64) (final:i64) (ending:i64) (running:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (rest:i64) i64 = (alternative p l upper == 1):bool.elim (disjoin h running rest (rejoin p e (block p l upper l + 1) upper r final k)),(run h p e rest (block p l upper l + 2) (chain p l upper) r ending (alternate p e l upper r final running k))
+alternate:(p:((q:i64) i64)) (before:((q:i64) i64)) (l:i64) (upper:i64) (r:i64) (final:i64) (running:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (e:((q:i64) i64)) (other:i64) i64 = disjoin h running other (rejoin p e (chain p l upper + 1) upper r final k)
+rejoin:(p:((q:i64) i64)) (e:((q:i64) i64)) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (c:i64) i64 = run h p e c l upper r final (resume k)
+resume:(k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64 = k h e c
+
+# assignment, table write or expression line
+simple:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (a:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) i64 = (a == 0):bool.elim (expression h p e (a + 1) (last p l) 1 (assigned p e c l upper r final a k)),(expression h p e (first p l) (last p l) 1 (evaluated p e c l upper r final k))
+evaluated:(p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (final == 1 and l == upper):bool.elim (run h p e c (l + 1) upper r final k),(k (yield h r c v) e 0)
+assigned:(p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (a:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = (a == first p l + 1 and category p (first p l) == 2):bool.elim (write h p e c l upper r final a v k),(pick h c v ((e (content p (first p l)) < 0):bool.elim (e (content p (first p l))),1) (bound p e l upper r final c k))
+bound:(p:((q:i64) i64)) (e:((q:i64) i64)) (l:i64) (upper:i64) (r:i64) (final:i64) (c:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = run h p (put e (content p (first p l)) v) c (l + 1) upper r final k
+write:(h:((q:i64) i64)) (p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (a:i64) (v:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) i64 = (punctuation p (first p l + 1) 91 == 1 and c == 1 and tag h (lookup h e (content p (first p l))) == 4):bool.elim (refuse 19),(expression h p e (first p l + 2) (a - 2) 1 (written p e c l upper r final (lookup h e (content p (first p l))) v k))
+written:(p:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) (l:i64) (upper:i64) (r:i64) (final:i64) (t:i64) (v:i64) (k:((g:((q:i64) i64)) (e:((q:i64) i64)) (c:i64) i64)) (h:((q:i64) i64)) (n:i64) (j:i64) i64 = (tag h n == 1):bool.elim (refuse 20),(run (store h t (number h n) v) p e c (l + 1) upper r final k)
+
+# ---- loading: the request lines, then functions and requested globals ----
+# program keys: 3 function count, 4 requested function, 5 argument count; argument m: 4398046511104 + 2 m + (0 bits, 1 signed)
+width m:i64 f:i64 = 4398046511104 + 2 * m + f
+flag name:i64 = 0 - 2 * name - 11
+origin:(p:((q:i64) i64)) (l:i64) i64 = ((l > p 1) or (spelled p (first p l) "src" == 1)):bool.elim (origin p (l + 1)),l
+
+request:(p:((q:i64) i64)) (l:i64) (top:i64) (k:((p:((q:i64) i64)) i64)) i64 = (l > top):bool.elim (directive p l (requested l top k)),(k p)
+requested:(l:i64) (top:i64) (k:((p:((q:i64) i64)) i64)) (p:((q:i64) i64)) i64 = request p (l + 1) top k
+directive:(p:((q:i64) i64)) (l:i64) (k:((p:((q:i64) i64)) i64)) i64 = (spelled p (first p l) "fn" == 1):bool.elim ((spelled p (first p l) "arg" == 1):bool.elim (flags p (first p l + 1) (last p l) k),(k (put (put (put p (width (p 5) 0) (content p (first p l + 1))) (width (p 5) 1) (content p (first p l + 2))) 5 (p 5 + 1)))),(k (put p 4 (content p (first p l + 1))))
+flags:(p:((q:i64) i64)) (j:i64) (end:i64) (k:((p:((q:i64) i64)) i64)) i64 = (j > end):bool.elim (flags (put p (flag (content p j)) 1) (j + 1) end k),(k p)
+
+# NAME = (P1: T, P2, ...) at the left margin starts a function; its body is the indented lines after it
+heading:(p:((q:i64) i64)) (l:i64) i64 = (margin p l == 0 and last p l > first p l + 2 and punctuation p (first p l + 1) 61 == 1 and punctuation p (first p l + 2) 40 == 1 and punctuation p (last p l) 41 == 1):bool.elim 0,1
+body:(p:((q:i64) i64)) (l:i64) i64 = (l < (p 1) and margin p (l + 1) > 0):bool.elim l,(body p (l + 1))
+functions:(p:((q:i64) i64)) (l:i64) (k:((p:((q:i64) i64)) i64)) i64 = (l > p 1):bool.elim ((heading p l == 1):bool.elim (functions p (l + 1) k),(define p l (p 3 + 1) (defined l k))),(k p)
+defined:(l:i64) (k:((p:((q:i64) i64)) i64)) (p:((q:i64) i64)) i64 = functions p (body p l + 1) k
+define:(p:((q:i64) i64)) (l:i64) (f:i64) (k:((p:((q:i64) i64)) i64)) i64 = formals (put (put (put (put (put p 3 f) (0 - 2 * content p (first p l) - 10) f) (function f 2) (l + 1)) (function f 3) (body p l)) (function f 1) 0) f (first p l + 3) (last p l - 1) 1 k
+formals:(p:((q:i64) i64)) (f:i64) (j:i64) (end:i64) (expect:i64) (k:((p:((q:i64) i64)) i64)) i64 = (j > end):bool.elim ((expect == 1 and category p j == 2):bool.elim (formals p f (j + 1) end ((punctuation p j 44 == 1):bool.elim expect,1) k),(formals (put (put p (function f (4 + p (function f 1))) (content p j)) (function f 1) (p (function f 1) + 1)) f (j + 1) end 0 k)),(k p)
+
+# requested globals, in source order, after every function is known
+globals:(h:((q:i64) i64)) (p:((q:i64) i64)) (l:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) i64 = (l > p 1):bool.elim ((margin p l == 0 and heading p l == 0 and punctuation p (first p l + 1) 61 == 1 and p (flag (content p (first p l))) == 1):bool.elim (globals h p (l + 1) k),(expression h p (blank 0) (first p l + 2) (last p l) 1 (assign p l k))),(k h 0)
+assign:(p:((q:i64) i64)) (l:i64) (k:((g:((q:i64) i64)) (r:i64) i64)) (h:((q:i64) i64)) (v:i64) (j:i64) i64 = globals (put h (shared (content p (first p l))) v) p (l + 1) k
+
+# ---- driver ----
+heap:(h:((q:i64) i64)) ((q:i64) i64) = put (put (put (put (put h 1 0) 2 2) 3 0) (slot 1 0) 1) (slot 1 1) 0
+main:i64 =
+    text = stdin:read
+    lex text 1 (put (put (put (put (put (put (blank 0) 0 0) 1 0) 2 0) 3 0) 4 0) 5 0) lexed
+
+lexed:(p:((q:i64) i64)) i64 = request p 1 (origin p 1 - 1) parsed
+parsed:(p:((q:i64) i64)) i64 = functions p (origin p 1 + 1) loaded
+loaded:(p:((q:i64) i64)) i64 = globals (heap (blank 0)) p (origin p 1 + 1) (arguments p)
+arguments:(p:((q:i64) i64)) (h:((q:i64) i64)) (z:i64) i64 = (resolve p (p 4) < 0):bool.elim (operands h p 0 (blank 0)),(refuse 21)
+operands:(h:((q:i64) i64)) (p:((q:i64) i64)) (m:i64) (a:((q:i64) i64)) i64 = (m < p 5):bool.elim (enter h p (resolve p (p 4)) a (finish p)),(allocate h 2 0 (wire p m a 0))
+wire:(p:((q:i64) i64)) (m:i64) (a:((q:i64) i64)) (b:i64) (h:((q:i64) i64)) (w:i64) i64 = (b == 64):bool.elim ((b < p (width m 0)):bool.elim (wire p m a (b + 1) (place h w b ((p (width m 1) == 1):bool.elim 0,(literal h w (p (width m 0) - 1)))) w),(input h m b (wired p m a b w))),(operands h p (m + 1) (put a (p (function (resolve p (p 4)) (4 + m))) w))
+wired:(p:((q:i64) i64)) (m:i64) (a:((q:i64) i64)) (b:i64) (w:i64) (h:((q:i64) i64)) (l:i64) i64 = wire p m a (b + 1) (place h w b l) w
+
+# the cone of the 64 outputs, renumbered: inputs first, then ANDs, in node order
+finish:(p:((q:i64) i64)) (h:((q:i64) i64)) (v:i64) i64 = mark h v 0 (blank 0)
+mark:(h:((q:i64) i64)) (v:i64) (b:i64) (marks:((q:i64) i64)) i64 = (b == 64):bool.elim (mark h v (b + 1) (put marks (literal h v b // 2) 1)),(cone h v (h 1) marks)
+species:(h:((q:i64) i64)) (n:i64) i64 = h (node n 0)
+cone:(h:((q:i64) i64)) (v:i64) (n:i64) (marks:((q:i64) i64)) i64 = (n < 1):bool.elim (cone h v (n - 1) (put (put marks ((marks n == 1 and species h n == 2):bool.elim (0 - 5),(h (node n 1) // 2)) 1) ((marks n == 1 and species h n == 2):bool.elim (0 - 5),(h (node n 2) // 2)) 1)),(renumber h v 1 0 (blank 0) marks)
+keep:(h:((q:i64) i64)) (marks:((q:i64) i64)) (n:i64) (kind:i64) i64 = (marks n == 1 and species h n == kind):bool.elim 0,1
+renumber:(h:((q:i64) i64)) (v:i64) (n:i64) (sources:i64) (labels:((q:i64) i64)) (marks:((q:i64) i64)) i64 = (n > h 1):bool.elim (renumber h v (n + 1) (sources + keep h marks n 1) (put labels ((keep h marks n 1 == 1):bool.elim (0 - 5),n) (sources + 1)) marks),(enumerate h v 1 sources 0 labels marks)
+enumerate:(h:((q:i64) i64)) (v:i64) (n:i64) (sources:i64) (conjuncts:i64) (labels:((q:i64) i64)) (marks:((q:i64) i64)) i64 = (n > h 1):bool.elim (enumerate h v (n + 1) sources (conjuncts + keep h marks n 2) (put labels ((keep h marks n 2 == 1):bool.elim (0 - 5),n) (sources + conjuncts + 1)) marks),(emit h v sources conjuncts labels marks)
+
+translate:(labels:((q:i64) i64)) (l:i64) i64 = (l < 2):bool.elim (2 * labels (l // 2) + l % 2),l
+say:(s:str) i64 =
+    s:print
+    0
+emit:(h:((q:i64) i64)) (v:i64) (sources:i64) (conjuncts:i64) (labels:((q:i64) i64)) (marks:((q:i64) i64)) i64 =
+    banner = say ("aag " .. ((sources + conjuncts):to str) .. " " .. (sources:to str) .. " 0 64 " .. (conjuncts:to str))
+    ingress = inputs h labels marks 1
+    egress = outputs h v labels 0
+    interior = gates h labels marks 1
+    names h marks 1 0
+inputs:(h:((q:i64) i64)) (labels:((q:i64) i64)) (marks:((q:i64) i64)) (n:i64) i64 =
+    printed = (keep h marks n 1 == 1):bool.elim 0,(say ((2 * labels n):to str))
+    (n < h 1):bool.elim 0,(inputs h labels marks (n + 1))
+outputs:(h:((q:i64) i64)) (v:i64) (labels:((q:i64) i64)) (b:i64) i64 =
+    printed = say ((translate labels (literal h v b)):to str)
+    (b < 63):bool.elim 0,(outputs h v labels (b + 1))
+gates:(h:((q:i64) i64)) (labels:((q:i64) i64)) (marks:((q:i64) i64)) (n:i64) i64 =
+    printed = (keep h marks n 2 == 1):bool.elim 0,(say ((2 * labels n):to str .. " " .. ((translate labels (h (node n 1))):to str) .. " " .. ((translate labels (h (node n 2))):to str)))
+    (n < h 1):bool.elim 0,(gates h labels marks (n + 1))
+names:(h:((q:i64) i64)) (marks:((q:i64) i64)) (n:i64) (i:i64) i64 =
+    printed = (keep h marks n 1 == 1):bool.elim 0,(say ("i" .. (i:to str) .. " a" .. ((h (node n 1)):to str) .. "[" .. ((h (node n 2)):to str) .. "]"))
+    (n < h 1):bool.elim 0,(names h marks (n + 1) (i + keep h marks n 1))
