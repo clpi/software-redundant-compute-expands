@@ -179,7 +179,10 @@ def main():
                      ("long_definition_chain", defs + "fof(g, conjecture, s(a) => s(a)).\n"),
                      # one substitution whose result would be huge: X occurs 2,000 times, t has 2,000 nodes
                      ("one_large_substitution", "fof(a1, axiom, ! [X] : (X != " + "f(" * 1999 + "a" + ")" * 1999
-                      + " | q(" + ",".join(["X"] * 2000) + "))).\nfof(g, conjecture, q(b) => q(b)).\n")):
+                      + " | q(" + ",".join(["X"] * 2000) + "))).\nfof(g, conjecture, q(b) => q(b)).\n"),
+                     # one clause with 20,000 independent X != c literals: equality resolution removes one per step
+                     ("many_equalities_one_clause", "fof(a1, axiom, ! [" + ",".join(f"X{i}" for i in range(20000))
+                      + "] : (" + " | ".join(f"X{i} != c{i}" for i in range(20000)) + " | r)).\nfof(g, conjecture, s => s).\n")):
         t0 = time.time()
         p, out, cert = convert(nm, text)
         dt = time.time() - t0

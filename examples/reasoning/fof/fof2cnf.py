@@ -23,6 +23,7 @@ The certificate holds, for each formula, the Skolemized formula with named subfo
 predicates, the definitions, and the source of every output clause. check_fof.py rebuilds the normal form
 from the problem itself and checks the Skolem functions, the definitions and every clause against it.
 """
+import itertools
 import json
 import os
 import sys
@@ -198,11 +199,11 @@ class Conv:
                 self.clauses.append((c | {(False, atom)}, ("def", did)))
             prod //= len(cs)
             parts[i] = [[frozenset([(True, atom)])], atom]
-        out = [frozenset()]
-        for cs, _ in parts:
-            if not cs:          # a part that is true makes the whole disjunction true
-                return [], ("or", [ga for _, ga in parts])
-            out = [a | b for a in out for b in cs]
+        if any(not cs for cs, _ in parts):   # a part that is true makes the whole disjunction true
+            return [], ("or", [ga for _, ga in parts])
+        # one union per output clause (folding part by part rebuilt the growing clause at every part: quadratic
+        # in the number of disjuncts)
+        out = [frozenset().union(*combo) for combo in itertools.product(*(cs for cs, _ in parts))]
         return out, ("or", [ga for _, ga in parts])
 
 
@@ -376,10 +377,12 @@ def lsize(lits):
     return sum(sum(tsize(x) for x in ((a[1], a[2]) if a[0] == "eq" else a[2])) + 1 for _, a in lits)
 
 
-def eqres(lits, steps):
+def eqres(lits, steps, budget):
     """x != t with x a variable not in t: the clause holds with x := t and the literal dropped (equality
-    resolution); t != t literals are dropped (they are false). Returns None for a tautology (t = t)."""
-    while True:
+    resolution); t != t literals are dropped (they are false). Returns None for a tautology (t = t).
+    Each step rescans the clause, and that work is charged to the budget: once it is spent, the clause stays
+    as it is."""
+    while budget.take(lsize(lits) + len(lits)):
         hit = None
         for sg, a in sorted(lits, key=lambda l: (pf(l[1]), l[0])):   # a fixed order, so the output is the same every run
             if not sg and a[0] == "eq":
@@ -408,10 +411,11 @@ def eqres(lits, steps):
 
 def simplify(clauses):
     """clauses: [(lits, src)] -> (kept [(lits, src, pre_lits, steps)], units [(name, src, lits)])"""
+    budget = Budget()
     work = []
     for lits, src in clauses:
         steps = []
-        out = eqres(lits, steps)
+        out = eqres(lits, steps, budget)
         if out is not None:
             work.append([out, src, lits, steps])
     # constants made equal by ground unit clauses c = d: rewrite each to one representative and drop the unit
@@ -419,7 +423,6 @@ def simplify(clauses):
     for w in work:
         for c in consts(w[0]):
             occ[c] = occ.get(c, 0) + 1
-    budget = Budget()
     sizes = [lsize(w[0]) for w in work]
     budget.take(sum(sizes))
     cand = []
@@ -472,7 +475,7 @@ def simplify(clauses):
             lits = frozenset((sg, crw_a(a, c, n)) for sg, a in lits)
             steps.append(["rw", nm, di])
         if steps and steps[-1][0] == "rw":
-            lits = eqres(lits, steps)
+            lits = eqres(lits, steps, budget)
             if lits is None:
                 continue
         kept.append((lits, w[1], w[2], steps))
