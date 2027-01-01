@@ -304,8 +304,30 @@ def a_map(a, fn):
 def replay(ls, steps, units):
     """ls: [(sign, atom)]; each step is equality resolution on x != t (x a variable not in t), dropping
     t != t literals, or rewriting a constant by a checked ground unit equation; all keep consequences."""
-    for st in steps:
-        if st[0] == "eqres":
+    i = 0
+    while i < len(steps):
+        st = steps[i]
+        i += 1
+        if st[0] == "ur":
+            # a run of unit resolutions is replayed in one pass over the clause (one at a time, each pass
+            # would rebuild the clause: quadratic in the clause's length); each unit must still remove a literal
+            run = [st]
+            while i < len(steps) and steps[i][0] == "ur":
+                run.append(steps[i]); i += 1
+            drop = set()
+            for r in run:
+                u = units.get(r[1])
+                if u is None:
+                    raise Bad("unit resolution with an unknown unit: " + str(r[1]))
+                drop.add((not u[0], u[1]))
+            keys = [(sg, frz_atom(a)) for sg, a in ls]
+            present = set(keys)
+            for r in run:
+                usg, ua = units[r[1]]
+                if (not usg, ua) not in present:
+                    raise Bad("unit resolution removes no literal")
+            ls = [l for l, k in zip(ls, keys) if k not in drop]
+        elif st[0] == "eqres":
             x, t = st[1], parse_term(st[2])
             hit = None
             for k, (sg, a) in enumerate(ls):
@@ -320,15 +342,6 @@ def replay(ls, steps, units):
             ls = [(sg, a_map(a, lambda q: t_sub(q, x, t))) for k, (sg, a) in enumerate(ls) if k != hit]
         elif st[0] == "refl":
             ls = [(sg, a) for sg, a in ls if sg or a[0] != "eq" or frz(a[1]) != frz(a[2])]
-        elif st[0] == "ur":
-            u = units.get(st[1])
-            if u is None:
-                raise Bad("unit resolution with an unknown unit: " + str(st[1]))
-            usg, ua = u
-            n0 = len(ls)
-            ls = [(sg, a) for sg, a in ls if not (sg != usg and frz_atom(a) == ua)]
-            if len(ls) == n0:
-                raise Bad("unit resolution removes no literal")
         elif st[0] == "rw":
             u = units.get(st[1])
             if u is None or st[2] not in (0, 1) or u[0] is not True or u[1][0] != "=" \
@@ -404,6 +417,7 @@ def check(prob, out_p, cert, root):
 
     sk_owner = {}
     matrices = []
+    known = sig | used               # built once (per source it made checking quadratic in the problem's size)
     for s in cert["sources"]:
         nm, ix = s["name"], s["index"]
         if ix == -1 and conj and nm == cname:
@@ -415,7 +429,7 @@ def check(prob, out_p, cert, root):
             raise Bad("unknown source formula " + nm)
         sab = parse_formula(s["formula"])
         sfull = expand(sab)
-        m = Matcher(sig | used, sk_owner, set())
+        m = Matcher(known, sk_owner, set())
         m.form(norm(want, True), sfull, {}, frozenset())
         m.finish()
         if free(sfull):

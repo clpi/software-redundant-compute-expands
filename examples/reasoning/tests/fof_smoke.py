@@ -182,12 +182,15 @@ def main():
                       + " | q(" + ",".join(["X"] * 2000) + "))).\nfof(g, conjecture, q(b) => q(b)).\n"),
                      # one clause with 20,000 independent X != c literals: equality resolution removes one per step
                      ("many_equalities_one_clause", "fof(a1, axiom, ! [" + ",".join(f"X{i}" for i in range(20000))
-                      + "] : (" + " | ".join(f"X{i} != c{i}" for i in range(20000)) + " | r)).\nfof(g, conjecture, s => s).\n")):
+                      + "] : (" + " | ".join(f"X{i} != c{i}" for i in range(20000)) + " | r)).\nfof(g, conjecture, s => s).\n"),
+                     # a ground clause of 20,000 literals, each resolved away by its own ground unit
+                     ("many_unit_resolutions", "".join(f"fof(u{i}, axiom, p{i}(a)).\n" for i in range(20000))
+                      + "fof(w, axiom, q | " + " | ".join(f"~ p{i}(a)" for i in range(20000)) + ").\nfof(g, conjecture, s => s).\n")):
         t0 = time.time()
         p, out, cert = convert(nm, text)
-        dt = time.time() - t0
         good, note = checks(p, out, cert)
-        report(nm + "_bounded", good and dt < 5, f"{dt:.1f} s, {note[-50:]}")
+        dt = time.time() - t0      # converting and checking together
+        report(nm + "_bounded", good and dt < 10, f"{dt:.1f} s, {note[-50:]}")
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
     sc = json.load(open(os.path.join(tmp, "simplify.p.cert.json")))

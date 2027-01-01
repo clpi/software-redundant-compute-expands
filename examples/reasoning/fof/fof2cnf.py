@@ -396,7 +396,8 @@ def eqres(lits, steps, budget):
             break
         sg, a, x, t = hit
         rest = [(s2, b) for s2, b in lits if (s2, b) != (sg, a)]
-        if sum(lsize_sub([l], x, tsize(t)) for l in rest) > SIMP_NODES:   # size after x := t, counted first:
+        nt = tsize(t)
+        if sum(lsize_sub([l], x, nt) for l in rest) > SIMP_NODES:   # size after x := t, counted first:
             break                        # chained X != f(Y, Y) literals can grow a term exponentially, stop here
         nxt = frozenset((s2, asub(b, {x: t})) for s2, b in rest)
         lits = nxt
@@ -501,10 +502,9 @@ def simplify(clauses):
                 changed = True
                 continue                  # subsumed by a unit
             opp = sorted((ulit[(not sg, a)], (sg, a)) for sg, a in lits if (not sg, a) in ulit)
-            if opp:
-                for nm, l in opp:
-                    lits = lits - {l}
-                    steps = steps + [["ur", nm]]
+            if opp:                       # all at once: one copy of the clause, not one per unit
+                lits = lits - {l for _, l in opp}
+                steps = steps + [["ur", nm] for nm, _ in opp]
                 changed = True
             nxt.append((lits, src, pre, steps))
         kept = nxt
