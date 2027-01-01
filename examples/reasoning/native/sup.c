@@ -2028,10 +2028,144 @@ static int dpll(void) {
     if (C[nc].n) { GROW(PCL, NPCL, CPCL); PCL[NPCL++] = nc; }   /* learned */
     return nc;
 }
+/* CDCL over the label clauses (the default; --olddpll keeps the DPLL above): two watched literals per
+   clause, first-UIP learning, phase saving, and the DPLL's own decisions. Each learned clause is the chain of
+   binary resolution steps that derives it (finish R_RES), so a refutation is checked step by step exactly as
+   the DPLL's was. The watches and learned clauses persist from one call to the next; each call starts from an
+   empty assignment and reaches a model close to the last one through the saved phases. */
+static int SATOLD;
+typedef struct { int c, w0, w1; } scl;
+static scl *SC; static long NSC, CSC;
+static int **SW; static int *NSW, *CSW;
+static int *SUNIT; static long NSUNIT, CSUNIT;
+static long PATT;
+static int SVC; static int *SLEV, *SREAS, *SPOS, *STRAIL, *SOCCV; static char *SOCC; static double *SACT; static double SINC = 1;
+static long STN, SQH, NSOCC, CSOCC, DPTR; static int SDL;
+static void s_vars(void) {
+    if (NNM <= SVC) return;
+    int nc = SVC ? SVC : 256; while (nc < NNM) nc *= 2;
+    SLEV = xrealloc(SLEV, nc * sizeof(int)); SREAS = xrealloc(SREAS, nc * sizeof(int)); SPOS = xrealloc(SPOS, nc * sizeof(int));
+    STRAIL = xrealloc(STRAIL, nc * sizeof(int)); SACT = xrealloc(SACT, nc * sizeof(double)); SOCC = xrealloc(SOCC, nc);
+    SW = xrealloc(SW, 2 * nc * sizeof(int *)); NSW = xrealloc(NSW, 2 * nc * sizeof(int)); CSW = xrealloc(CSW, 2 * nc * sizeof(int));
+    for (int v = SVC; v < nc; v++) { SACT[v] = 0; SOCC[v] = 0; SW[2 * v] = SW[2 * v + 1] = NULL; NSW[2 * v] = NSW[2 * v + 1] = CSW[2 * v] = CSW[2 * v + 1] = 0; }
+    SVC = nc;
+}
+static int slit(int c, int i) { return 2 * lab_var(c, i) + (SG(c, i) ? 1 : 0); }
+static int slv(int l) { int a = ASG[l >> 1]; return a < 0 ? -1 : a == (l & 1); }
+static void s_watch(int l, int k) { if (NSW[l] == CSW[l]) { CSW[l] = CSW[l] ? 2 * CSW[l] : 4; SW[l] = xrealloc(SW[l], CSW[l] * sizeof(int)); } SW[l][NSW[l]++] = k; }
+static void s_occ(int v) { if (!SOCC[v]) { SOCC[v] = 1; GROW(SOCCV, NSOCC, CSOCC); SOCCV[NSOCC++] = v; } }
+static void s_attach(int c) {   /* a label clause enters the solver */
+    int n = C[c].n;
+    if (n == 0) { REFUTED = c; return; }
+    for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) if ((slit(c, i) ^ slit(c, j)) == 1) return;   /* both signs of a name: always true */
+    for (int i = 0; i < n; i++) s_occ(lab_var(c, i));
+    if (n == 1) { GROW(SUNIT, NSUNIT, CSUNIT); SUNIT[NSUNIT++] = c; return; }
+    GROW(SC, NSC, CSC); SC[NSC] = (scl){ c, 0, 1 }; s_watch(slit(c, 0), NSC); s_watch(slit(c, 1), NSC); NSC++;
+}
+static void s_assign(int l, int reason) { int v = l >> 1; ASG[v] = (signed char)(l & 1); SLEV[v] = SDL; SREAS[v] = reason; SPOS[v] = STN; STRAIL[STN++] = l; }
+static void s_cancel(int lev) {   /* back to decision level lev */
+    long keep = STN;
+    while (keep > 0 && SLEV[STRAIL[keep - 1] >> 1] > lev) { int v = STRAIL[keep - 1] >> 1; PHASE[v] = (char)ASG[v]; ASG[v] = -1; keep--; }
+    STN = keep; if (SQH > STN) SQH = STN; SDL = lev; DPTR = 0;
+}
+/* the SAT work budget per call, and --limit: every scan below is charged, and the time limit is looked at
+   every 4096 units, so one call stops near the limit whatever the label clauses are */
+static long SLASTCK;
+static int s_over(void) {
+    if (SATWORK > 40000000) return 1;
+    if (SATWORK - SLASTCK >= 4096) { SLASTCK = SATWORK; halt_check(); }
+    return HALT;
+}
+static int s_prop(void) {   /* -1 no conflict, -2 over budget, else the false label clause */
+    while (SQH < STN) {
+        int fl = STRAIL[SQH++] ^ 1;   /* this literal just became false */
+        int *ws = SW[fl]; long n = NSW[fl], i = 0, j = 0;
+        SATWORK += n + 1; if (s_over()) return -2;
+        while (i < n) {
+            int k = ws[i++]; scl *s = &SC[k]; int c = s->c;
+            if (slit(c, s->w0) == fl) { int t = s->w0; s->w0 = s->w1; s->w1 = t; }   /* w1 is the false one */
+            int other = slit(c, s->w0);
+            if (slv(other) == 1) { ws[j++] = k; continue; }
+            int found = -1;
+            for (int q = 0; q < C[c].n; q++) if (q != s->w0 && q != s->w1 && slv(slit(c, q)) != 0) { found = q; break; }
+            if (found >= 0) { s->w1 = found; s_watch(slit(c, found), k); ws = SW[fl]; continue; }
+            ws[j++] = k;
+            if (slv(other) == 0) { while (i < n) ws[j++] = ws[i++]; NSW[fl] = j; return c; }
+            s_assign(other, c);
+        }
+        NSW[fl] = j;
+    }
+    return -1;
+}
+/* resolve cur with the reason of its latest literal at level lev (any level when lev < 0) */
+static int s_resolve_latest(int cur, int lev) {
+    int bi = -1, bp = -1;
+    SATWORK += C[cur].n + 1; if (s_over()) return -2;
+    for (int q = 0; q < C[cur].n; q++) { int v = lab_var(cur, q); if ((lev < 0 || SLEV[v] == lev) && SPOS[v] > bp) { bp = SPOS[v]; bi = q; } }
+    int v = lab_var(cur, bi), r = SREAS[v]; if (r < 0) return -2;
+    int ri = -1; for (int q = 0; q < C[r].n; q++) if (lab_var(r, q) == v) ri = q;
+    NN = 0;
+    for (int q = 0; q < C[cur].n; q++) if (q != bi) push_lit(SG(cur, q), AT(cur, q));
+    for (int q = 0; q < C[r].n; q++) if (q != ri) push_lit(SG(r, q), AT(r, q));
+    int nc = finish(R_RES, cur, r, bi, ri, 0, 0, NULL, 0);
+    return nc < 0 ? -2 : nc;
+}
+static int s_refute(int confl) {   /* a conflict at level 0: resolve down to the empty clause */
+    int cur = confl;
+    while (C[cur].n > 0) { cur = s_resolve_latest(cur, -1); if (cur < 0) return -2; }
+    REFUTED = cur; return cur;
+}
+static int cdcl(void) {   /* -1 a model (in MODEL), -2 over budget, else the empty clause */
+    s_vars();
+    for (int v = 0; v < NNM; v++) ASG[v] = -1;
+    STN = SQH = 0; SDL = 0; DPTR = 0; SLASTCK = SATWORK;
+    while (PATT < NPCL) { s_attach(PCL[PATT++]); if (REFUTED >= 0) return REFUTED; }
+    for (long u = 0; u < NSUNIT; u++) {
+        int c = SUNIT[u], l = slit(c, 0), val = slv(l);
+        if (val == 1) continue;
+        if (val == 0) return s_refute(c);
+        s_assign(l, c);
+    }
+    for (;;) {
+        int confl = s_prop();
+        if (confl == -2) return -2;
+        if (confl >= 0) {
+            if (SDL == 0) return s_refute(confl);
+            int cur = confl;
+            for (;;) {   /* first UIP: one literal of the current level left */
+                int cnt = 0; for (int q = 0; q < C[cur].n; q++) if (SLEV[lab_var(cur, q)] == SDL) cnt++;
+                if (cnt <= 1) break;
+                cur = s_resolve_latest(cur, SDL); if (cur < 0) return -2;
+            }
+            int n = C[cur].n, ui = -1, bl = 0, bi = -1;
+            for (int q = 0; q < n; q++) { int v = lab_var(cur, q); SACT[v] += SINC; if (SLEV[v] == SDL) ui = q; else if (SLEV[v] >= bl) { bl = SLEV[v]; bi = q; } }
+            SINC *= 1.05; if (SINC > 1e100) { for (int v = 0; v < SVC; v++) SACT[v] *= 1e-100; SINC *= 1e-100; }
+            if (ui < 0) return -2;
+            GROW(PCL, NPCL, CPCL); PCL[NPCL++] = cur; PATT = NPCL;   /* learned */
+            s_cancel(n == 1 ? 0 : bl);
+            if (n == 1) { GROW(SUNIT, NSUNIT, CSUNIT); SUNIT[NSUNIT++] = cur; }
+            else { GROW(SC, NSC, CSC); SC[NSC] = (scl){ cur, ui, bi }; s_watch(slit(cur, ui), NSC); s_watch(slit(cur, bi), NSC); NSC++; }
+            s_assign(slit(cur, ui), cur);
+            continue;
+        }
+        /* a decision as the DPLL made it, so the names chosen (and so the clauses kept active) stay the same:
+           in the first label clause not yet true, make true a literal that agrees with the last model if one does,
+           else the first open one. The scan restarts after a backjump, which can make a clause false again. */
+        int dc = -1, di = -1;
+        for (; DPTR < NPCL && dc < 0; DPTR++) {
+            int c = PCL[DPTR], sat = 0, op = -1, pref = -1;
+            SATWORK += C[c].n + 1; if (s_over()) return -2;
+            for (int q = 0; q < C[c].n && !sat; q++) { int l = slit(c, q), x = slv(l); if (x == 1) sat = 1; else if (x < 0) { if (op < 0) op = q; if (pref < 0 && (l & 1) == PHASE[l >> 1]) pref = q; } }
+            if (!sat && op >= 0) { dc = c; di = pref >= 0 ? pref : op; break; }
+        }
+        if (dc < 0) { for (int v = 0; v < NNM; v++) MODEL[v] = ASG[v] < 0 ? PHASE[v] : ASG[v]; return -1; }
+        SDL++; s_assign(slit(dc, di), -1);
+    }
+}
 static void sat_update(void) {
     MODEL_DIRTY = 0; NSATCALLS++;
     for (int v = 0; v < NNM; v++) ASG[v] = -1;
-    SATWORK = 0; int r = dpll();
+    SATWORK = 0; int r = SATOLD ? dpll() : cdcl();
     if (r == -2) { NSATBUDGET++; return; }   /* keep the last choice: still sound, possibly incomplete */
     if (r >= 0) { if (C[r].n == 0) REFUTED = r; return; }
     for (int v = 0; v < NNM; v++) PHASE[v] = MODEL[v];
@@ -2184,6 +2318,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--axioms-only")) AXONLY = 1;
         else if (!strcmp(argv[i], "--noback")) BACKON = 0;
         else if (!strcmp(argv[i], "--nosplit")) SPLITON = 0;
+        else if (!strcmp(argv[i], "--olddpll")) SATOLD = 1;
         else if (!strcmp(argv[i], "--sel") && i + 1 < argc) SELON = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--goal") && i + 1 < argc) GOALPICKS = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--age") && i + 1 < argc) AGEPICKS = atoi(argv[++i]);
