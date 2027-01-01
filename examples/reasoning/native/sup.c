@@ -14,6 +14,8 @@
  * usage: sup PROBLEM.p [--root DIR] [--limit S] [--proof-json OUT] [--nosel] [--ratio N]
  */
 #define _GNU_SOURCE
+#include <sys/resource.h>
+#include <unistd.h>
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -2321,6 +2323,14 @@ static void urr_given(int g) {
 }
 static const char *HARVEST; static int HLITS = 1, HWMAX = 12;
 int main(int argc, char **argv) {
+    {   /* deep terms recurse deeply: run with as much stack as the hard limit allows (raise the soft limit, then
+           start again once; the memory limit still bounds it) */
+        struct rlimit rl;
+        if (!getenv("SUP_STACK_SET") && !getrlimit(RLIMIT_STACK, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur != rl.rlim_max) {
+            rl.rlim_cur = rl.rlim_max;
+            if (!setrlimit(RLIMIT_STACK, &rl)) { setenv("SUP_STACK_SET", "1", 1); execv("/proc/self/exe", argv); }
+        }
+    }
     if (argc < 2) { fprintf(stderr, "usage: sup PROBLEM.p [--root DIR] [--limit S] [--proof-json OUT] [--nosel] [--ratio N]\n"); return 2; }
     const char *prob = argv[1], *root = NULL, *out = NULL, *LIBPATH = NULL; double limit = 30;
     for (int i = 2; i < argc; i++) {

@@ -9,7 +9,9 @@ Problems solved by no strategy are left out. The schedule is written as the line
 reads: FRACTION<tab>OPTIONS, fractions of the time limit.
 
 usage: sup_schedule.py BUDGET_SECONDS OUT.txt NAME=OPTIONS=RESULTS.txt [...]
+       (env SUP_SLICES: the slice lengths to choose from, comma separated; default 0.25,0.5,1,2,4)
 """
+import os
 import sys
 
 
@@ -65,7 +67,8 @@ def main():
     for a in sys.argv[3:]:
         name, opts, path = a.split("=", 2)
         strats.append((name, opts, load(path)))
-    plan, total = build(budget, strats)
+    sl = tuple(float(x) for x in os.environ.get("SUP_SLICES", "0.25,0.5,1,2,4").split(","))
+    plan, total = build(budget, strats, sl)
     union = len(set().union(*[set(t) for _, _, t in strats]))
     with open(outp, "w") as f:
         for s, n, o, k in plan:
