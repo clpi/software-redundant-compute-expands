@@ -14,7 +14,10 @@ Then (unless --no-simp) the clauses are simplified: equality resolution on X != 
 equal by ground unit equations rewritten to one representative, unit resolution with ground units (clauses a
 unit subsumes left out), axioms that only define an otherwise unused predicate left out, and clauses with a
 pure predicate left out. Each step keeps a consequence or leaves clauses out; the certificate records every
-kept clause's clause before simplification and its steps, and check_fof.py replays them.
+kept clause's clause before simplification and its steps, and check_fof.py replays them. The work is capped:
+a clause that would grow past SIMP_NODES keeps its earlier form, and the passes over the whole clause set
+share a budget of SIMP_WORK term nodes, past which a pass stops (constants are merged only if all of their
+rewriting fits), so no input makes this step quadratic or worse.
 
 The certificate holds, for each formula, the Skolemized formula with named subformulas replaced by their
 predicates, the definitions, and the source of every output clause. check_fof.py rebuilds the normal form
@@ -339,6 +342,19 @@ def consts(lits):
 
 
 SIMP_NODES = 20_000   # a simplified clause larger than this (term nodes) keeps its earlier form
+SIMP_WORK = 4_000_000 # term nodes visited by the passes over the whole clause set; past it a pass stops early
+
+
+class Budget:
+    """Work counted in term nodes visited. Every pass that rescans the clause set charges it and stops (keeping
+    what it has, which is always a sound clause set) once it is spent, so no input makes simplification
+    quadratic or worse."""
+    def __init__(self, n=None):
+        self.left = SIMP_WORK if n is None else n
+
+    def take(self, n):
+        self.left -= n
+        return self.left >= 0
 
 
 def tsize(t):
@@ -391,27 +407,46 @@ def simplify(clauses):
     for w in work:
         for c in consts(w[0]):
             occ[c] = occ.get(c, 0) + 1
-    adj, units, unit_ix = {}, [], set()
+    budget = Budget()
+    sizes = [lsize(w[0]) for w in work]
+    budget.take(sum(sizes))
+    cand = []
     for k, w in enumerate(work):
         if len(w[0]) == 1:
             (sg, a), = w[0]
             if sg and a[0] == "eq" and all(t[0] == "fn" and not t[2] for t in (a[1], a[2])) and a[1] != a[2]:
-                c, d = a[1][1], a[2][1]
-                nm = f"u{len(units) + 1}"
-                units.append((nm, w[1], w[0], w[2], list(w[3])))
-                unit_ix.add(k)
-                adj.setdefault(c, []).append((d, nm, 0))
-                adj.setdefault(d, []).append((c, nm, 1))
-    parent, seen = {}, set()
+                cand.append(k)
+    adj = {}
+    for j, k in enumerate(cand):
+        (_, a), = work[k][0]
+        c, d = a[1][1], a[2][1]
+        adj.setdefault(c, []).append((d, j, 0))
+        adj.setdefault(d, []).append((c, j, 1))
+    parent, depth, seen = {}, {}, set()
     for c in sorted(adj, key=lambda x: (-occ.get(x, 0), x)):
         if c in seen:
             continue
-        seen.add(c); queue = [c]
+        seen.add(c); depth[c] = 0; queue = [c]
         while queue:
             n = queue.pop(0)
-            for m, nm, di in adj[n]:
+            for m, j, di in adj[n]:
                 if m not in seen:
-                    seen.add(m); parent[m] = (n, nm, 1 - di); queue.append(m)   # rewrite m -> n
+                    seen.add(m); parent[m] = (n, j, 1 - di); depth[m] = depth[n] + 1; queue.append(m)   # rewrite m -> n
+    # each rewrite step rebuilds its clause, and a constant k hops from its representative takes k steps:
+    # if that work would pass the budget, merge nothing (the unit clauses then stay as ordinary clauses)
+    cost = 0
+    for k, w in enumerate(work):
+        hops = sum(depth[c] for c in consts(w[0]) if c in parent)
+        cost += hops * sizes[k]
+    if not budget.take(cost):
+        cand, parent = [], {}
+    units, unit_ix, uname = [], set(), {}
+    for j, k in enumerate(cand):
+        w = work[k]
+        nm = f"u{len(units) + 1}"
+        units.append((nm, w[1], w[0], w[2], list(w[3])))
+        unit_ix.add(k); uname[j] = nm
+    parent = {m: (n, uname[j], di) for m, (n, j, di) in parent.items()}
     kept = []
     for k, w in enumerate(work):
         if k in unit_ix:
@@ -435,7 +470,7 @@ def simplify(clauses):
     def is_ground(a):
         return not (tvars(a[1], {}) or tvars(a[2], {})) if a[0] == "eq" else not any(tvars(x, {}) for x in a[2])
     changed = True
-    while changed:
+    while changed and budget.take(sum(lsize(k[0]) for k in kept)):
         changed = False
         for k, (lits, src, pre, steps) in enumerate(kept):
             if len(lits) == 1:
@@ -460,7 +495,7 @@ def simplify(clauses):
         kept = nxt
     # pure predicates: a clause with a predicate that occurs with one sign only can be left out
     # (leaving clauses out never makes an unsatisfiable set satisfiable)
-    while True:
+    while budget.take(sum(len(k[0]) for k in kept) + 1):
         pol = {}
         for lits, *_ in kept:
             for sg, a in lits:
@@ -490,7 +525,9 @@ def unused_definitions(items):
             return None
         return f[1]
     drop = set()
-    while True:
+    budget = Budget()
+    size = sum(fnodes(it[2]) for it in items)
+    while budget.take(size):
         cnt = {}
         syms_of = {}
         for i, it in enumerate(items):
@@ -515,6 +552,7 @@ def unused_definitions(items):
         if not new:
             return drop
         drop |= new
+    return drop
 
 
 def preds(f, acc):
@@ -531,6 +569,24 @@ def preds(f, acc):
     elif k in ("imp", "iff", "xor", "nand", "nor"):
         preds(f[1], acc); preds(f[2], acc)
     return acc
+
+
+def fnodes(f):
+    """formula size in nodes, terms included (what one scan of the formula visits)"""
+    k = f[0]
+    if k == "atom":
+        return 1 + sum(tsize(a) for a in f[2])
+    if k == "eq":
+        return 1 + tsize(f[1]) + tsize(f[2])
+    if k == "not":
+        return 1 + fnodes(f[1])
+    if k in ("and", "or"):
+        return 1 + sum(fnodes(g) for g in f[1])
+    if k in ("all", "ex"):
+        return 1 + fnodes(f[2])
+    if k in ("imp", "iff", "xor", "nand", "nor"):
+        return 1 + fnodes(f[1]) + fnodes(f[2])
+    return 1
 
 
 def free_ok(f, vs):

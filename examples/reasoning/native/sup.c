@@ -15,6 +15,7 @@
  */
 #define _GNU_SOURCE
 #include <sys/resource.h>
+#include <limits.h>
 #include <unistd.h>
 #include <ctype.h>
 #include <stdint.h>
@@ -42,7 +43,7 @@ static int sym_of(const char *s, int a) {
     GROW(SY, NSY, CSY); SY[NSY].name = strdup(s); SY[NSY].arity = a; SY[NSY].freq = 0; SY[NSY].nm = -1; SY[NSY].conj = 0; SY[NSY].kw = 1; SY[NSY].tg = 0; SY[NSY].occ = NSY; return NSY++;
 }
 static int EQ = -1;
-typedef struct { int f, n, a0, w, ew; unsigned char gr; uint64_t mask; } term;   /* f < 0: variable -f-1; w = symbol count; ew = passive-queue weight; mask = symbols below (all three kept per shared term, so no walk of the term tree) */
+typedef struct { int f, n, a0, w, ew, dp; unsigned char gr; uint64_t mask; } term;   /* f < 0: variable -f-1; dp = depth (a variable or constant is 1); w = symbol count; ew = passive-queue weight; mask = symbols below (all three kept per shared term, so no walk of the term tree) */
 #define WCAP (1 << 29)
 static int satadd(int a, int b) { long s = (long)a + b; return s > WCAP ? WCAP : (int)s; }
 static term *T; static int NT, CT;
@@ -63,14 +64,20 @@ static int mk(int f, int n, const int *a) {
     GROW(T, NT, CT); while (NAR + n >= CAR) { CAR = CAR ? CAR * 2 : 1 << 16; AR = xrealloc(AR, CAR * sizeof(int)); }
     int id = NT++; T[id].f = f; T[id].n = n; T[id].a0 = (int)NAR; memcpy(AR + NAR, a, n * sizeof(int)); NAR += n;
     int w = f >= 0 ? SY[f].kw : 1, gr = f >= 0, ew = f >= 0 ? (SY[f].conj ? 2 : 3) : 2; uint64_t m = f >= 0 ? 1ULL << (f & 63) : 0;
-    for (int i = 0; i < n; i++) { w = satadd(w, T[a[i]].w); ew = satadd(ew, T[a[i]].ew); gr &= T[a[i]].gr; m |= T[a[i]].mask; }
-    T[id].w = w; T[id].ew = ew; T[id].mask = m; T[id].gr = gr; TH[j] = id; return id;
+    int dp = 0;
+    for (int i = 0; i < n; i++) { w = satadd(w, T[a[i]].w); ew = satadd(ew, T[a[i]].ew); gr &= T[a[i]].gr; m |= T[a[i]].mask; if (T[a[i]].dp > dp) dp = T[a[i]].dp; }
+    T[id].w = w; T[id].ew = ew; T[id].mask = m; T[id].gr = gr; T[id].dp = dp < INT_MAX ? dp + 1 : dp; TH[j] = id; return id;
 }
 static int mkvar(int v) { return mk(-v - 1, 0, NULL); }
 
 /* ---------------- unification over banks (two clauses renamed apart) and one-way matching */
 #define MAXV 512
 #define MAXARITY 256
+/* term depth: an input term deeper than MAXDEPTH is refused, and an inference whose result would be deeper is not
+   made (so no proof is lost that uses only terms this deep). Every recursion over terms is then bounded by a few
+   times MAXDEPTH, which keeps the stack small however the input is built */
+#define MAXDEPTH 1000
+#define MAXREC (4 * MAXDEPTH)
 #define NBANK 3
 #define MB 2
 static int BT[NBANK][MAXV], BB[NBANK][MAXV];
@@ -79,9 +86,13 @@ static unsigned long long IST = 1;   /* bumped whenever bindings or the renaming
 static void bind(int b, int v, int t, int tb) { IST++; BT[b][v] = t; BB[b][v] = tb; TRB[NTR] = b; TRV[NTR] = v; if (++NTR >= (1 << 18)) die("trail overflow"); }
 static void undo_to(int m) { if (NTR > m) IST++; while (NTR > m) { NTR--; BT[TRB[NTR]][TRV[NTR]] = -1; } }
 static inline void deref(int *t, int *b) { while (ISVAR(*t)) { int u = BT[*b][VNO(*t)]; if (u < 0) return; *b = BB[*b][VNO(*t)]; *t = u; } }
-static int occurs(int v, int vb, int t, int b) {
+static int REC;   /* depth of the recursion under way in occurs, unify and inst */
+static int occurs(int v, int vb, int t, int b) {   /* past MAXREC levels: answers yes, so the unifier fails */
     deref(&t, &b); if (ISVAR(t)) return VNO(t) == v && b == vb; if (T[t].gr) return 0;
-    for (int i = 0; i < T[t].n; i++) if (occurs(v, vb, ARG(t, i), b)) return 1; return 0;
+    if (++REC > MAXREC) { REC--; return 1; }
+    for (int i = 0; i < T[t].n; i++)
+        if (occurs(v, vb, ARG(t, i), b)) { REC--; return 1; }
+    REC--; return 0;
 }
 static long NUNI;
 static int unify(int s, int sb, int t, int tb) {
@@ -91,8 +102,9 @@ static int unify(int s, int sb, int t, int tb) {
     if (T[s].f != T[t].f) return 0;
     if (T[s].gr && T[t].gr) return s == t;
     if (s == t && sb == tb) return 1;
-    for (int i = 0; i < T[s].n; i++) if (!unify(ARG(s, i), sb, ARG(t, i), tb)) return 0;
-    return 1;
+    if (++REC > MAXREC) { REC--; return 0; }   /* too deep: no unifier (an inference not made, never a wrong one) */
+    for (int i = 0; i < T[s].n; i++) if (!unify(ARG(s, i), sb, ARG(t, i), tb)) { REC--; return 0; }
+    REC--; return 1;
 }
 /* match pattern g (variables in bank MB) onto s, whose variables are constants here */
 static int match(int g, int s) {
@@ -121,7 +133,9 @@ static int inst(int t, int b) {
     deref(&t, &b);
     if (ISVAR(t)) { int v = VNO(t); if (RMAP[b][v] < 0) { if (RMN >= MAXV) { RMOVER = 1; return mkvar(0); } RMAP[b][v] = RMN; RMB[RMN] = b; RMV[RMN] = v; RMN++; } return mkvar(RMAP[b][v]); }
     if (T[t].gr) return t; int r = inst_memo_get(t, b); if (r >= 0) return r;
-    int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = inst(ARG(t, i), b); r = mk(T[t].f, T[t].n, a); inst_memo_put(t, b, r); return r;
+    if (REC >= MAXREC) { RMOVER = 1; return mkvar(0); }   /* the result would be far too deep: finish drops it */
+    REC++; int a[MAXARITY]; for (int i = 0; i < T[t].n; i++) a[i] = inst(ARG(t, i), b); REC--;
+    r = mk(T[t].f, T[t].n, a); inst_memo_put(t, b, r); return r;
 }
 static int inst_rep(int t, int b, const int *path, int len, int r, int rb) {   /* t with the subterm at path replaced by r */
     if (len == 0) return inst(r, rb);
@@ -433,9 +447,10 @@ static void e_order(int rule, int p1) {
     NN = 0;
     for (int pass = 1; pass >= 0; pass--) for (int i = 0; i < n; i++) if ((sg[i] != 0) == pass) push_lit(sg[i], at[i]);
 }
+static int too_deep(void) { for (int i = 0; i < NN; i++) if (T[NAT[i]].dp > MAXDEPTH) return 1; return 0; }
 static int EPM;   /* EORD 2: index of the rewritten literal among those pushed */
 static int finish(char rule, int p1, int p2, int a, int b, int d, int e, const int *path, int plen) {
-    if (RMOVER || NN >= 4096) { inst_reset(); EORD = 0; return -1; }
+    if (RMOVER || NN >= 4096 || too_deep()) { inst_reset(); EORD = 0; NN = 0; return -1; }
     if (EEXACT) {
         if (EORD == 2 && EPM > 0 && EPM < NN) { char s0 = NSG[EPM]; int a0 = NAT[EPM]; for (int i = EPM; i > 0; i--) { NSG[i] = NSG[i - 1]; NAT[i] = NAT[i - 1]; } NSG[0] = s0; NAT[0] = a0; }
         e_order(rule, p1);
@@ -451,7 +466,7 @@ static int finish(char rule, int p1, int p2, int a, int b, int d, int e, const i
 
 /* the same, for literals already in the parent's variables (a rewrite step): no renaming, nv as given */
 static int finish_keep(char rule, int p1, int p2, int a, int b, int d, int e, const int *path, int plen, int nv) {
-    if (NN >= 4096) return -1;
+    if (NN >= 4096 || too_deep()) { NN = 0; return -1; }
     char sg[4096]; int at[4096], n = 0;
     for (int i = 0; i < NN; i++) { int dup = 0; for (int j = 0; j < n && !dup; j++) if (sg[j] == NSG[i] && at[j] == NAT[i]) dup = 1; if (!dup) { sg[n] = NSG[i]; at[n] = NAT[i]; n++; } }
     GENERATED++;
@@ -1510,17 +1525,18 @@ static void lex(const char *b) {
     }
 }
 static int at_(const char *s) { return TI < NTK && !strcmp(TK[TI].s, s); }
-static void expect(const char *s) { if (!at_(s)) { BAD = 1; WHY = "syntax"; } else TI++; }
-static char *CVN[MAXV]; static int CNV;
+static void expect(const char *s) { if (!at_(s)) { if (!BAD) WHY = "syntax"; BAD = 1; } else TI++; }
+static char *CVN[MAXV]; static int CNV, PDEP;
 static int term_p(void) {
-    if (TI >= NTK) { BAD = 1; WHY = "syntax"; return mkvar(0); }
+    if (TI >= NTK) { if (!BAD) WHY = "syntax"; BAD = 1; return mkvar(0); }
+    if (PDEP >= MAXDEPTH) { BAD = 1; WHY = "a term nested more than 1000 deep"; TI = NTK; return mkvar(0); }
     tok *k = &TK[TI++];
     if (k->kind == 'V') {
         for (int i = 0; i < CNV; i++) if (!strcmp(CVN[i], k->s)) return mkvar(i);
         if (CNV == MAXV) die("clause has too many variables"); CVN[CNV] = k->s; return mkvar(CNV++);
     }
     int a[MAXARITY], n = 0;
-    if (at_("(")) { TI++; do { if (n == MAXARITY) die("arity above 256"); a[n++] = term_p(); } while (at_(",") && ++TI); expect(")"); }
+    if (at_("(")) { TI++; PDEP++; do { if (n == MAXARITY) die("arity above 256"); a[n++] = term_p(); } while (at_(",") && ++TI); PDEP--; expect(")"); }
     return mk(sym_of(k->s, n), n, a);
 }
 static char *readall(const char *path) {
@@ -1677,15 +1693,17 @@ static int jstr(char *buf, int cap) {
     while (*JP && *JP != '"') { if (*JP == '\\' && JP[1]) JP++; if (n + 1 < cap) buf[n++] = *JP; JP++; }
     if (*JP != '"') { JBAD = 1; return 0; } JP++; buf[n] = 0; return 1;
 }
+static int JDEP;
 static int jterm(void) {
     jws(); char name[4096];
+    if (JDEP >= MAXDEPTH) { JBAD = 1; return mkvar(0); }
     if (*JP == '"') { if (!jstr(name, sizeof name) || name[0] != '?') { JBAD = 1; return mkvar(0); }
         int v = atoi(name + 1); for (int i = 0; i < JVN; i++) if (JVNAME[i] == v) return mkvar(JVMAP[i]);
         if (JVN >= MAXV) { JBAD = 1; return mkvar(0); } JVNAME[JVN] = v; JVMAP[JVN] = JVN; JVN++; return mkvar(JVN - 1); }
     if (*JP != '[') { JBAD = 1; return mkvar(0); } JP++;
     if (!jstr(name, sizeof name)) return mkvar(0);
     int a[MAXARITY], n = 0; jws();
-    while (*JP == ',') { JP++; if (n == MAXARITY) { JBAD = 1; return mkvar(0); } a[n++] = jterm(); jws(); }
+    JDEP++; while (*JP == ',') { JP++; if (n == MAXARITY) { JBAD = 1; JDEP--; return mkvar(0); } a[n++] = jterm(); jws(); } JDEP--;
     if (*JP != ']') { JBAD = 1; return mkvar(0); } JP++;
     if (!strcmp(name, "=") && n == 2) { if (EQ < 0) EQ = sym_of("=", 2); return mk(EQ, 2, a); }
     return mk(sym_of(name, n), n, a);
@@ -2323,9 +2341,9 @@ static void urr_given(int g) {
 }
 static const char *HARVEST; static int HLITS = 1, HWMAX = 12;
 int main(int argc, char **argv) {
-    {   /* deep terms recurse deeply: run with a 4 GiB stack, or the hard limit if that is lower (raise the soft
-           limit, then start again once). 4 GiB is what SYN986+1.006 needs; the limit stays finite */
-        struct rlimit rl; const rlim_t want = (rlim_t)4 << 30;
+    {   /* term depth is capped (MAXDEPTH), so every recursion is bounded; a 64 MiB stack leaves room for the
+           deepest call chains (raise the soft limit if it is lower, then start again once) */
+        struct rlimit rl; const rlim_t want = (rlim_t)64 << 20;
         if (!getenv("SUP_STACK_SET") && !getrlimit(RLIMIT_STACK, &rl) && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur < want) {
             rlim_t to = (rl.rlim_max == RLIM_INFINITY || rl.rlim_max > want) ? want : rl.rlim_max;
             if (to > rl.rlim_cur) {

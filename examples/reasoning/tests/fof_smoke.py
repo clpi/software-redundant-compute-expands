@@ -166,6 +166,22 @@ def main():
     report("anonymous_variables_fresh", len({v[1] for v in f[2]}) == 4, str(f[2]))
     size = os.path.getsize(os.path.join(tmp, "chained_equalities.p.cnf.p"))
     report("simplification_size_capped", size < 200_000, f"{size} bytes")
+    # inputs built to make simplification quadratic or worse: a long chain of constant equalities under large
+    # clauses, and a long chain of definitions each used only by the next; both must convert fast and check
+    import time
+    n = 3000
+    chain = "".join(f"fof(e{i}, axiom, c{i} = c{i + 1}).\n" for i in range(n))
+    # c{n} occurs most, so it is the representative; c0 is n rewrite steps from it, in 50 clauses of 100 arguments
+    anchor = "".join(f"fof(z{j}, axiom, t{j}(c{n})).\n" for j in range(80))
+    big = anchor + "".join(f"fof(w{j}, axiom, p{j}(c0,{','.join(f'k{j}_{m}' for m in range(99))})).\n" for j in range(50))
+    defs = "".join(f"fof(d{i}, axiom, ! [X] : (r{i}(X) <=> r{i + 1}(X))).\n" for i in range(n))
+    for nm, text in (("long_equality_chain", chain + big + "fof(g, conjecture, q(c0) => q(c%d)).\n" % n),
+                     ("long_definition_chain", defs + "fof(g, conjecture, s(a) => s(a)).\n")):
+        t0 = time.time()
+        p, out, cert = convert(nm, text)
+        dt = time.time() - t0
+        good, note = checks(p, out, cert)
+        report(nm + "_bounded", good and dt < 5, f"{dt:.1f} s, {note[-50:]}")
     names = json.load(open(os.path.join(tmp, "names.p.cert.json")))
     report("names_were_used", len(names["defs"]) > 0, f"{len(names['defs'])} names")
     sc = json.load(open(os.path.join(tmp, "simplify.p.cert.json")))

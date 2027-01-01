@@ -502,8 +502,9 @@ steps; `check_fof.py` checks that clause against its source as before and replay
 it uses, and refuses a step that is not sound. All 2,580 development problems convert and check, full and
 SInE. `native/supsched` gives each slice its share of the time still left. sup gets `--sld`, goal-directed
 backward chaining for a slice (it proves NUM310, NUM329 and NUM346, short Horn chains selection had blocked),
-lookahead selection (`--sel 9` to `12`), and a stack as large as the hard limit (deep terms in SYN986+1.006
-crashed it before). The schedule is retrained from 59 strategies at 1 s on 700 development problems no prover
+lookahead selection (`--sel 9` to `12`), and a cap on term depth (1,000: deeper input is refused, a deeper
+inference is not made), which bounds every recursion so sup runs in a small stack (deep terms in
+SYN986+1.006 crashed it before). Simplification work in the converter is capped too. The schedule is retrained from 59 strategies at 1 s on 700 development problems no prover
 had run on, then the 26 best at 5 s on the 130 none proved. On 400 held-out development problems at 10 s:
 the test10 system 296, the new converter with the old schedule 307, the new system 312; E 287, Vampire 331.
 

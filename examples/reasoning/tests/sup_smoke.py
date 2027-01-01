@@ -127,14 +127,25 @@ def main():
         good, note = prove(p, opts)
         report("chain_" + "_".join(o.strip("-") for o in opts), good, note)
 
-    # deep terms need a deep stack: sup raises its own stack limit (SYN986+1.006 crashed it at 8 MiB)
+    # deep terms: SYN986+1.006 once crashed sup at 8 MiB of stack. Term depth is now capped, so sup must run with
+    # an ordinary 8 MiB stack (no raise: SUP_STACK_SET) and 1 GiB of memory, and refuse input nested too deep
+    import resource
+    def small():
+        resource.setrlimit(resource.RLIMIT_STACK, (8 << 20, 8 << 20))
+        resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    env = dict(os.environ, SUP_STACK_SET="1")
     p = os.path.join(tmp, "deep.p")
     open(p, "w").write("cnf(c1,axiom,( r(X1,zero,succ(X1)) )).\n"
                        "cnf(c2,axiom,( ~ r(X2,X3,X4) | r(X2,succ(X3),X5) | ~ r(X4,X3,X5) )).\n"
                        "cnf(c3,negated_conjecture,( ~ r(zero,X10,X11) | ~ r(zero,X11,X12) | ~ r(zero,X6,X7) | ~ r(zero,X7,X8)"
                        " | ~ r(zero,X8,X9) | ~ r(zero,X9,X10) | ~ r(zero,zero,X6) )).\n")
-    r = subprocess.run([exe, p, "--root", tmp, "--limit", "3"], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([exe, p, "--root", tmp, "--limit", "3"], capture_output=True, text=True, timeout=60, env=env, preexec_fn=small)
     report("deep_terms_do_not_crash", r.returncode == 0 and "SZS status" in r.stdout, f"rc {r.returncode}")
+    p = os.path.join(tmp, "nested.p")
+    n = 200_000
+    open(p, "w").write("cnf(c1,axiom,( p(" + "f(" * n + "a" + ")" * n + ") )).\ncnf(c2,negated_conjecture,( ~ p(X) )).\n")
+    r = subprocess.run([exe, p, "--root", tmp, "--limit", "3"], capture_output=True, text=True, timeout=60, env=env, preexec_fn=small)
+    report("deep_input_refused", r.returncode == 0 and "Inappropriate (a term nested" in r.stdout, r.stdout.strip().splitlines()[-1][:60] if r.stdout.strip() else f"rc {r.returncode}")
 
     # two parts that subsume each other but are not variants must get two names (the checker wants a
     # variant of the name's definition): p(X,X) | q(X,X) | p(X,Y) and p(X,X) | q(X,X) | q(X,Y)
