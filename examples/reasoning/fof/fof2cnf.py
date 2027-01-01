@@ -1,6 +1,6 @@
 """First-order problem (TPTP fof) to clause form, with a certificate that check_fof.py checks.
 
-usage: python3 fof2cnf.py PROBLEM.p --root TPTP_DIR OUT.p CERT.json
+usage: python3 fof2cnf.py PROBLEM.p --root TPTP_DIR OUT.p CERT.json [--sine TOL:DEPTH] [--no-simp]
 
 Steps, per input formula (the conjecture is negated first):
   1. negation normal form, by the fixed rules in nnf() below (check_fof.py has its own copy of them);
@@ -10,6 +10,11 @@ Steps, per input formula (the conjecture is negated first):
      disjunction would multiply out to too many clauses; the name gets the clauses of  ~sP<n>(..) | subformula.
 Clauses that are tautologies are dropped and repeated literals merged; dropping a clause never makes an
 unsatisfiable set satisfiable, so the output is unsatisfiable only if the input problem is.
+Then (unless --no-simp) the clauses are simplified: equality resolution on X != t (X not in t), constants made
+equal by ground unit equations rewritten to one representative, unit resolution with ground units (clauses a
+unit subsumes left out), axioms that only define an otherwise unused predicate left out, and clauses with a
+pure predicate left out. Each step keeps a consequence or leaves clauses out; the certificate records every
+kept clause's clause before simplification and its steps, and check_fof.py replays them.
 
 The certificate holds, for each formula, the Skolemized formula with named subformulas replaced by their
 predicates, the definitions, and the source of every output clause. check_fof.py rebuilds the normal form
