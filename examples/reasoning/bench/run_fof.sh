@@ -20,9 +20,9 @@ one() { p=$1; b=$(echo "$p" | tr / _); t0=$(date +%s.%N); st=""
   envs=(); if [ $rc = 0 ]; then for ns in $FOF_SINES; do n=${ns%%=*}; spec=${ns#*=}
     grep -Eq "@alt:$n([[:space:]]|$)" "${SUP_SCHED:-$RS/native/sup.schedule}" || continue
     # named files live under sine_NAME, apart from the primary (cnf) and @alt (alt) files; a failed conversion
-    # is reported on stderr, and its slices are skipped
+    # is reported on stderr, and its slices are skipped (SUP_ALT_NAME is set empty, whatever the caller exported)
     if timeout $(left) python3 $RS/fof/fof2cnf.py "$R/$p" --root $R --sine $spec $O/$b.sine_$n.p $O/$b.sine_$n.json > /dev/null 2>&1
-    then envs+=("SUP_ALT_$n=$O/$b.sine_$n.p"); else echo "% $p: SInE clause file $n ($spec) failed or timed out; its slices are skipped" >&2; fi; done; fi
+    then envs+=("SUP_ALT_$n=$O/$b.sine_$n.p"); else envs+=("SUP_ALT_$n="); echo "% $p: SInE clause file $n ($spec) failed or timed out; its slices are skipped" >&2; fi; done; fi
   rem=$(awk -v a=$t0 -v b=$(date +%s.%N) -v l=$L 'BEGIN { printf "%.2f", l - (b - a) }')
   if [ $rc = 0 ] && awk -v r=$rem 'BEGIN { exit !(r > 0.2) }'; then
     out=$(env SUP_ALT=$alt "${envs[@]}" timeout $(awk -v r=$rem 'BEGIN { printf "%d", r + 5 }') $S $O/$b.cnf.p --root $O --limit $rem --proof-json $O/$b.json 2>&1)

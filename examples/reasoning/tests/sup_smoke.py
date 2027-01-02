@@ -455,10 +455,10 @@ def main():
         return (out.strip().splitlines() or [""])[-1][:60]
     out, runs = sched_run({"SUP_ALT_x": easy})
     report("named_alt_slice_runs", "Unsatisfiable" in out and "% strategy @alt:x" in out
-           and runs[:1] and runs[0].startswith(easy) and "@alt" not in runs[0], last(out))
+           and runs[:1] and runs[0].split()[0] == easy and "@alt" not in runs[0], last(out))
     out, runs = sched_run({})
     report("named_alt_slice_skipped_without_file", "Unsatisfiable" not in out and len(runs) == 1
-           and runs[0].startswith(hard) and "--ratio 1" not in runs[0], f"{len(runs)} run(s): {last(out)}")
+           and runs[0].split()[0] == hard and "--ratio 1" not in runs[0], f"{len(runs)} run(s): {last(out)}")
 
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
