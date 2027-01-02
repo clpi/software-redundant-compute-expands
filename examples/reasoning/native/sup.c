@@ -280,7 +280,7 @@ static int kbo_lex(int s, int t) { for (int i = 0; i < T[s].n; i++) { int r = kb
 
 /* ---------------- clauses */
 enum { R_INPUT, R_RES, R_SUP, R_EQRES, R_FACT, R_EQFACT, R_LEMMA, R_DEFINE, R_COMP, R_SPLITDEF, R_FUNDEF, R_ACRES };
-typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew; long age; char st, rule, goal, psel, sim, init, sos; uint64_t mask; } clause;   /* psel: E's P-selection, every positive literal selected too */   /* st: 0 record only, 1 passive, 2 active, 3 gone */
+typedef struct { int n, l0, nv, w, sel, p1, p2, a, b, d, e, pa0, plen, name, ew; long age; char st, rule, goal, psel, sim, init, sos, gv; uint64_t mask, gm; } clause;   /* psel: E's P-selection, every positive literal selected too */   /* st: 0 record only, 1 passive, 2 active, 3 gone */
 static clause *C; static int NC, CC;
 static char *LS; static int *LA; static char *LE; static long NL, CL;   /* sign, atom, eligible */
 static int *PATHS; static long NPATH, CPATH;
@@ -300,6 +300,15 @@ static int new_clause(int n, const char *sg, const int *at, int nv, char rule, i
     c->n = n; c->l0 = (int)NL; c->nv = nv; c->rule = rule; c->p1 = p1; c->p2 = p2; c->a = a; c->b = b; c->d = d; c->e = e; c->sel = -1; c->name = -1; c->age = AGE++;
     int w = 0; uint64_t m = 0; for (int i = 0; i < n; i++) { LS[NL + i] = sg[i]; LA[NL + i] = at[i]; LE[NL + i] = 1; w = satadd(w, T[at[i]].w); m = tmask(at[i], m); }
     NL += n; c->w = w; c->mask = m;
+    /* what the clause can give in an inference, as symbol bits: the predicate of each positive non-equality literal
+       (resolution needs it in the other clause) and the top symbol of each side of each positive equation
+       (superposition needs it at a non-variable position of the other clause); gv: a side is a variable, which
+       may superpose anywhere. Taken over every positive literal, so it holds whatever is selected later */
+    for (int i = 0; i < n; i++) if (sg[i]) {
+        int t = at[i];
+        if (T[t].f == EQ) { for (int d = 0; d < 2; d++) { int l = AR[T[t].a0 + d]; if (T[l].f < 0) c->gv = 1; else c->gm |= 1ULL << (T[l].f & 63); } }
+        else c->gm |= 1ULL << (T[t].f & 63);
+    }
     c->goal = (p1 >= 0 && C[p1].goal) || (p2 >= 0 && C[p2].goal);
     c->sos = (p1 >= 0 && C[p1].sos) || (p2 >= 0 && C[p2].sos);
     c->ew = clause_ew(id);
@@ -1451,7 +1460,11 @@ static int IPI = -1, IPJ = -1;   /* --eexact: infer_pair only from literal IPI o
 static int SLD;   /* --sld: goal-directed, incomplete: every inference has a premise that comes from the negated conjecture,
                      and a clause that does not may resolve any of its positive literals into one that does (backward
                      chaining from the goal, as in SLD resolution); a slice of a schedule, never the only strategy */
+/* can x give an inference to y at all? a false answer is exact: no literal of x has a partner in y */
+static int can_give(int x, int y) { return C[x].gv || (C[x].gm & C[y].mask) != 0; }
+static long PAIRSKIP;
 static void infer_pair(int x, int y) {   /* x in bank 0 as the side that gives, y in bank 1 */
+    if (!can_give(x, y)) { PAIRSKIP++; return; }
     int chain = SLD && !C[x].sos && C[y].sos;
     for (int i = 0; i < C[x].n && (REFUTED < 0 && !HALT); i++) {
         if (!(elig_from(x, i) || (chain && SG(x, i) && !ISLAB(x, i) && !ISEQ(AT(x, i)))) || (IPI >= 0 && i != IPI)) continue;
