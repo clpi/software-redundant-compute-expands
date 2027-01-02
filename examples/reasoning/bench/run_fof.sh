@@ -15,10 +15,10 @@ R=${ROOT:?set ROOT to the TPTP directory}; S=${SUP:-$RS/native/supsched}; O=$2; 
 one() { p=$1; b=$(echo "$p" | tr / _); t0=$(date +%s.%N); st=""
   left() { awk -v a=$t0 -v b=$(date +%s.%N) -v l=$L 'BEGIN { r = l - (b - a); printf "%.2f", (r > 0.01 ? r : 0.01) }'; }   # both conversions share the one limit
   timeout $(left) python3 $RS/fof/fof2cnf.py "$R/$p" --root $R $O/$b.cnf.p $O/$b.cert.json > /dev/null 2>&1; rc=$?
-  alt=""; if [ $rc = 0 ] && [ "$FOF_SINE" != none ] && grep -q "@alt " "${SUP_SCHED:-$RS/native/sup.schedule}"; then
+  alt=""; if [ $rc = 0 ] && [ "$FOF_SINE" != none ] && grep -Eq "@alt([[:space:]]|$)" "${SUP_SCHED:-$RS/native/sup.schedule}"; then
     timeout $(left) python3 $RS/fof/fof2cnf.py "$R/$p" --root $R --sine ${FOF_SINE:-1.2:1000} $O/$b.alt.p $O/$b.alt.json > /dev/null 2>&1 && alt=$O/$b.alt.p; fi
   envs=(); if [ $rc = 0 ]; then for ns in $FOF_SINES; do n=${ns%%=*}; spec=${ns#*=}
-    grep -q "@alt:$n " "${SUP_SCHED:-$RS/native/sup.schedule}" || continue
+    grep -Eq "@alt:$n([[:space:]]|$)" "${SUP_SCHED:-$RS/native/sup.schedule}" || continue
     # named files live under sine_NAME, apart from the primary (cnf) and @alt (alt) files; a failed conversion
     # is reported on stderr, and its slices are skipped
     if timeout $(left) python3 $RS/fof/fof2cnf.py "$R/$p" --root $R --sine $spec $O/$b.sine_$n.p $O/$b.sine_$n.json > /dev/null 2>&1
@@ -31,7 +31,7 @@ one() { p=$1; b=$(echo "$p" | tr / _); t0=$(date +%s.%N); st=""
   sec=$(awk -v a=$t0 -v b=$(date +%s.%N) 'BEGIN { printf "%.2f", b - a }')
   ck=none
   if [ "$st" = Unsatisfiable ]; then
-    f=cnf; echo "$out" | grep -q "^% strategy.* @alt " && f=alt   # the clause file the proof refutes
+    f=cnf; echo "$out" | grep -Eq "^% strategy.* @alt([[:space:]]|$)" && f=alt   # the clause file the proof refutes
     n=$(echo "$out" | grep "^% strategy" | grep -o "@alt:[A-Za-z0-9_]*" | head -1 | cut -d: -f2); [ -n "$n" ] && f=sine_$n
     c1=$(timeout 300 python3 $RS/fof/check_fof.py "$R/$p" $O/$b.$f.p $O/$b.$( [ $f = cnf ] && echo cert || echo $f ).json --root $R | tail -1)
     c2=$(timeout 120 python3 $RS/check_gen.py $O/$b.$f.p $O/$b.json --root $O | tail -1)
